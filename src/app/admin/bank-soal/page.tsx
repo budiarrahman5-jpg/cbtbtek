@@ -40,8 +40,8 @@ export default function BankSoalPage() {
   const openPratinjau = async (p: any) => {
     setPreviewPaket(p);
     setIsPreviewLoading(true);
-    const { data } = await supabase.from('paket_soal').select('soal(*)').eq('paket_id', p.id);
-    setPreviewSoal(data ? data.map((r: any) => r.soal) : []);
+    const { data } = await supabase.from('paket_soal').select('soal(*)').eq('paket_id', p.id).order('created_at', { ascending: true });
+    setPreviewSoal(data ? data.map((r: any) => r.soal).filter(Boolean) : []);
     setIsPreviewLoading(false);
   };
 
@@ -177,7 +177,7 @@ export default function BankSoalPage() {
                             const keys = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());
                             isKey = keys.includes(opt.toUpperCase());
                           } else {
-                            isKey = (soal.kunci || '').toUpperCase() === opt.toUpperCase();
+                            isKey = (soal.kunci || '').trim().toUpperCase() === opt.toUpperCase();
                           }
 
                           return (

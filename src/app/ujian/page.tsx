@@ -1401,7 +1401,7 @@ export default function UjianPage() {
   const isJawabanBenar = (soal: any, jwb: any) => {
     if (jwb === undefined || jwb === null || jwb === '') return false;
     if (soal.tipe === 'PG') {
-      return typeof jwb === 'string' && jwb.toUpperCase() === soal.kunci?.toUpperCase();
+      return typeof jwb === 'string' && jwb.trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase();
     }
     if (soal.tipe === 'PG Kompleks') {
       const kunciArr = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());
@@ -1654,7 +1654,7 @@ export default function UjianPage() {
       if (!jwbSiswa) return;
       
       if (soal.tipe === 'PG') {
-        if (jwbSiswa === soal.kunci?.toUpperCase()) totalSkorBenar += bobot;
+        if (String(jwbSiswa).trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) totalSkorBenar += bobot;
       } 
       else if (soal.tipe === 'PG Kompleks') {
         const kunciArr = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());

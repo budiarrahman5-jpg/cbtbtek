@@ -243,7 +243,7 @@ PENTING: Output Anda HARUS HANYA SATU ANGKA BULAT (contoh: 8) tanpa penjelasan a
         if (!jwb) return;
 
         if (soal.tipe === 'PG') {
-          if (jwb === soal.kunci?.toUpperCase()) totalSkorBenar += bobot;
+          if (String(jwb).trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) totalSkorBenar += bobot;
         } else if (soal.tipe === 'PG Kompleks') {
           const kunciArr = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());
           let benarCount = 0;

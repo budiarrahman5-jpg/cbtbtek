@@ -40,7 +40,14 @@ export default function KelolaSoalPage() {
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const pParam = new URLSearchParams(window.location.search).get('paket');
+      if (pParam) setSelectedPaket(pParam);
+    }
     fetchPaket();
+  }, []);
+
+  useEffect(() => {
     fetchSoal();
   }, [selectedPaket]);
 
@@ -54,18 +61,29 @@ export default function KelolaSoalPage() {
     setIsLoading(true);
     
     if (selectedPaket !== 'ALL') {
-      const { data: relData } = await supabase.from('paket_soal').select('soal_id').eq('paket_id', selectedPaket);
+      const { data: relData } = await supabase
+        .from('paket_soal')
+        .select('soal_id')
+        .eq('paket_id', selectedPaket)
+        .order('created_at', { ascending: true });
       if (!relData || relData.length === 0) {
         setSoal([]);
         setIsLoading(false);
         return;
       }
       const soalIds = relData.map(r => r.soal_id);
-      let { data } = await supabase.from('soal').select('*, paket_soal(paket(nama_paket))').in('id', soalIds);
+      let { data } = await supabase
+        .from('soal')
+        .select('*, paket_soal(paket(nama_paket))')
+        .in('id', soalIds)
+        .order('created_at', { ascending: true });
       data = filterDemoData(data, 'soal');
       if (data) setSoal(data);
     } else {
-      let { data } = await supabase.from('soal').select('*, paket_soal(paket(nama_paket))');
+      let { data } = await supabase
+        .from('soal')
+        .select('*, paket_soal(paket(nama_paket))')
+        .order('created_at', { ascending: false });
       data = filterDemoData(data, 'soal');
       if (data) setSoal(data);
     }
@@ -232,48 +250,85 @@ export default function KelolaSoalPage() {
                 </th>
                 <th className="p-3 font-semibold">Paket</th>
                 <th className="p-3 font-semibold">Tipe</th>
-                <th className="p-3 font-semibold w-1/2">Pertanyaan</th>
+                <th className="p-3 font-semibold w-5/12">Pertanyaan & Opsi</th>
+                <th className="p-3 font-semibold text-center">Kunci</th>
                 <th className="p-3 font-semibold text-center">Skor Maks</th>
                 <th className="p-3 font-semibold text-center">Aksi</th>
               </tr>
             </thead>
             <tbody>
               {isLoading ? (
-                <tr><td colSpan={6} className="p-8 text-center text-gray-500 font-bold">Memuat soal...</td></tr>
+                <tr><td colSpan={7} className="p-8 text-center text-gray-500 font-bold">Memuat soal...</td></tr>
               ) : displayedSoal.length === 0 ? (
-                <tr><td colSpan={6} className="p-8 text-center text-gray-500">Tidak ada soal ditemukan.</td></tr>
+                <tr><td colSpan={7} className="p-8 text-center text-gray-500">Tidak ada soal ditemukan.</td></tr>
               ) : (
-                displayedSoal.map(s => (
-                  <tr key={s.id} className="border-b hover:bg-blue-50">
-                    <td className="p-3 text-center">
-                      <input 
-                        type="checkbox" 
-                        checked={selectedSoal.includes(s.id)}
-                        onChange={() => toggleSoal(s.id)}
-                        className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      />
-                    </td>
-                    <td className="p-3 text-gray-600 font-semibold">{s.paket_soal && s.paket_soal.length > 0 ? s.paket_soal.map((ps: any) => ps.paket?.nama_paket).filter(Boolean).join(', ') : '-'}</td>
-                    <td className="p-3 font-bold text-blue-800"><span className="bg-blue-100 px-2 py-1 rounded">{s.tipe}</span></td>
-                    <td className="p-3 text-gray-800">
-                      <div className="line-clamp-2 max-w-md" dangerouslySetInnerHTML={{ __html: s.pertanyaan }} />
-                    </td>
-                    <td className="p-3 text-center font-black text-gray-700">{s.skor_maks}</td>
-                    <td className="p-3 text-center">
-                      <div className="flex items-center justify-center gap-2">
-                        <button onClick={() => setPreviewSoal(s)} className="text-indigo-500 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 p-2 rounded transition-colors" title="Pratinjau Soal">
-                          <Eye size={16} />
-                        </button>
-                        <a href={`/admin/soal/${s.id}`} className="text-amber-500 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 p-2 rounded transition-colors" title="Edit Soal">
-                          <Edit size={16} />
-                        </a>
-                        <button onClick={() => hapusSoal(s.id)} className="text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 p-2 rounded transition-colors" title={selectedPaket !== 'ALL' ? 'Keluarkan dari Paket' : 'Hapus Soal'}>
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                displayedSoal.map(s => {
+                  const filledOptions = ['a', 'b', 'c', 'd', 'e'].filter(opt => {
+                    const v = s[`opsi_${opt}`];
+                    return v && String(v).trim() !== '' && String(v).trim() !== '<p><br></p>';
+                  });
+                  let kunciBadge = s.kunci || '-';
+                  if (s.tipe === 'Menjodohkan') {
+                    try {
+                      const kArr = JSON.parse(s.kunci || '[]');
+                      if (Array.isArray(kArr)) kunciBadge = `${kArr.length} Pasang`;
+                    } catch {
+                      kunciBadge = 'Pasangan';
+                    }
+                  }
+
+                  return (
+                    <tr key={s.id} className="border-b hover:bg-blue-50">
+                      <td className="p-3 text-center">
+                        <input 
+                          type="checkbox" 
+                          checked={selectedSoal.includes(s.id)}
+                          onChange={() => toggleSoal(s.id)}
+                          className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </td>
+                      <td className="p-3 text-gray-600 font-semibold">{s.paket_soal && s.paket_soal.length > 0 ? s.paket_soal.map((ps: any) => ps.paket?.nama_paket).filter(Boolean).join(', ') : '-'}</td>
+                      <td className="p-3 font-bold text-blue-800"><span className="bg-blue-100 px-2 py-1 rounded whitespace-nowrap">{s.tipe}</span></td>
+                      <td className="p-3 text-gray-800">
+                        <div className="line-clamp-2 max-w-md font-medium" dangerouslySetInnerHTML={{ __html: s.pertanyaan }} />
+                        {(s.tipe === 'PG' || s.tipe === 'PG Kompleks') && (
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {filledOptions.length > 0 ? (
+                              filledOptions.map(opt => (
+                                <span key={opt} className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 uppercase">
+                                  Opsi {opt.toUpperCase()}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200">
+                                Opsi belum diisi
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-3 text-center">
+                        <span className="inline-block max-w-[140px] truncate bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-md font-extrabold text-xs" title={String(kunciBadge)}>
+                          {kunciBadge}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-black text-gray-700">{s.skor_maks}</td>
+                      <td className="p-3 text-center">
+                        <div className="flex items-center justify-center gap-2">
+                          <button onClick={() => setPreviewSoal(s)} className="text-indigo-500 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 p-2 rounded transition-colors" title="Pratinjau Soal">
+                            <Eye size={16} />
+                          </button>
+                          <a href={`/admin/soal/${s.id}`} className="text-amber-500 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 p-2 rounded transition-colors" title="Edit Soal">
+                            <Edit size={16} />
+                          </a>
+                          <button onClick={() => hapusSoal(s.id)} className="text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 p-2 rounded transition-colors" title={selectedPaket !== 'ALL' ? 'Keluarkan dari Paket' : 'Hapus Soal'}>
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -329,7 +384,7 @@ export default function KelolaSoalPage() {
                         const keys = (previewSoal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());
                         isKey = keys.includes(opt.toUpperCase());
                       } else {
-                        isKey = (previewSoal.kunci || '').toUpperCase() === opt.toUpperCase();
+                        isKey = (previewSoal.kunci || '').trim().toUpperCase() === opt.toUpperCase();
                       }
                       return (
                         <div key={opt} className={`flex items-start gap-3 p-3 rounded-lg border-2 transition-colors ${isKey ? 'bg-emerald-50 border-emerald-500' : 'bg-slate-50 border-slate-100'}`}>

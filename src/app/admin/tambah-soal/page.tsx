@@ -82,7 +82,9 @@ export default function TambahSoalPage() {
   const [showBulkPreviewModal, setShowBulkPreviewModal] = useState(false);
   const [bulkQuestions, setBulkQuestions] = useState<any[]>([]);
   const [bulkTargetPaket, setBulkTargetPaket] = useState('');
+  const [bulkSourceLabel, setBulkSourceLabel] = useState<'Impor Excel' | 'AI Massal' | 'Scan Foto' | 'Modul / RPP'>('AI Massal');
   const [isSavingBulk, setIsSavingBulk] = useState(false);
+  const [lastSavedInfo, setLastSavedInfo] = useState<{ count: number; paketId: string; namaPaket: string } | null>(null);
 
   useEffect(() => {
     fetchPaket();
@@ -94,23 +96,49 @@ export default function TambahSoalPage() {
     if (data) setPaketList(data);
   };
 
-  // --- FITUR EXCEL ---
+  // --- FITUR EXCEL (DOWNLOAD FORMAT & IMPOR LENGKAP) ---
   const downloadTemplateExcel = () => {
-    const data = [
+    const templateRows = [
       {
+        No: 1,
         Tipe: 'PG',
-        Pertanyaan: 'Apa ibu kota Indonesia?',
+        Pertanyaan: 'Apa ibu kota negara Indonesia?',
         Opsi_A: 'Jakarta',
         Opsi_B: 'Bandung',
         Opsi_C: 'Surabaya',
         Opsi_D: 'Medan',
-        Opsi_E: '',
+        Opsi_E: 'Makassar',
         Kunci: 'A',
         Skor: 10
       },
       {
+        No: 2,
+        Tipe: 'PG',
+        Pertanyaan: 'Hasil dari 15 + 25 × 2 adalah...',
+        Opsi_A: '80',
+        Opsi_B: '65',
+        Opsi_C: '55',
+        Opsi_D: '70',
+        Opsi_E: '',
+        Kunci: 'B',
+        Skor: 10
+      },
+      {
+        No: 3,
+        Tipe: 'PG Kompleks',
+        Pertanyaan: 'Pilihlah lebih dari satu hewan mamalia yang hidup di air!',
+        Opsi_A: 'Paus',
+        Opsi_B: 'Hiu',
+        Opsi_C: 'Lumba-lumba',
+        Opsi_D: 'Kuda Laut',
+        Opsi_E: 'Pesut',
+        Kunci: 'A, C, E',
+        Skor: 15
+      },
+      {
+        No: 4,
         Tipe: 'Isian',
-        Pertanyaan: 'Siapakah presiden pertama RI?',
+        Pertanyaan: 'Siapakah presiden pertama Republik Indonesia?',
         Opsi_A: '',
         Opsi_B: '',
         Opsi_C: '',
@@ -120,109 +148,565 @@ export default function TambahSoalPage() {
         Skor: 15
       },
       {
+        No: 5,
         Tipe: 'Essay',
-        Pertanyaan: 'Jelaskan pengertian dari fotosintesis!',
+        Pertanyaan: 'Jelaskan secara singkat proses terjadinya fotosintesis pada tumbuhan hijau!',
         Opsi_A: '',
         Opsi_B: '',
         Opsi_C: '',
         Opsi_D: '',
         Opsi_E: '',
-        Kunci: '-',
+        Kunci: 'Tumbuhan hijau mengubah air dan karbon dioksida menjadi glukosa dan oksigen dengan bantuan cahaya matahari.',
+        Skor: 20
+      },
+      {
+        No: 6,
+        Tipe: 'Menjodohkan',
+        Pertanyaan: 'Pasangkan nama negara berikut dengan ibu kotanya yang tepat!',
+        Opsi_A: 'Indonesia = Jakarta',
+        Opsi_B: 'Jepang = Tokyo',
+        Opsi_C: 'Malaysia = Kuala Lumpur',
+        Opsi_D: 'Bangkok',
+        Opsi_E: '',
+        Kunci: 'Otomatis',
         Skor: 20
       }
     ];
 
-    const ws = XLSX.utils.json_to_sheet(data);
-    
-    // Sesuaikan lebar kolom
-    const wscols = [
-      {wch: 15}, {wch: 40}, {wch: 20}, {wch: 20}, {wch: 20}, {wch: 20}, {wch: 20}, {wch: 15}, {wch: 10}
+    const petunjukRows = [
+      { Kolom: 'No', Keterangan: 'Nomor urut soal (opsional, untuk memudahkan penomoran di Excel).' },
+      { Kolom: 'Tipe', Keterangan: 'Isi salah satu: PG, PG Kompleks, Isian, Essay (atau Uraian), atau Menjodohkan.' },
+      { Kolom: 'Pertanyaan', Keterangan: 'Wajib diisi teks pokok soal / pertanyaan lengkap.' },
+      { Kolom: 'Opsi_A s.d. Opsi_E', Keterangan: 'Wajib diisi minimal Opsi_A dan Opsi_B untuk tipe PG dan PG Kompleks (Opsi_E opsional jika hanya 4 pilihan). Untuk Menjodohkan, tulis pasangan dengan tanda "=" (contoh: Indonesia = Jakarta), dan tulis teks tanpa "=" jika ingin dijadikan pengecoh.' },
+      { Kolom: 'Kunci', Keterangan: 'PG: satu huruf (A/B/C/D/E). PG Kompleks: huruf dipisahkan koma (contoh: A, C). Isian: teks/angka jawaban tepat. Essay: panduan jawaban atau tanda "-". Menjodohkan: otomatis dari pasangan "=".' },
+      { Kolom: 'Skor', Keterangan: 'Bobot nilai maksimal per butir soal (angka bulat, default 10).' },
+      { Kolom: 'Catatan Penting', Keterangan: 'Hapus baris contoh pada sheet Template_Soal sebelum mengisi soal Anda, lalu klik tombol Upload Excel di halaman Tambah Soal untuk memeriksa preview sebelum disimpan.' }
     ];
-    ws['!cols'] = wscols;
+
+    const wsSoal = XLSX.utils.json_to_sheet(templateRows, {
+      header: ['No', 'Tipe', 'Pertanyaan', 'Opsi_A', 'Opsi_B', 'Opsi_C', 'Opsi_D', 'Opsi_E', 'Kunci', 'Skor']
+    });
+    wsSoal['!cols'] = [
+      { wch: 6 },
+      { wch: 16 },
+      { wch: 48 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 10 }
+    ];
+
+    const wsPetunjuk = XLSX.utils.json_to_sheet(petunjukRows);
+    wsPetunjuk['!cols'] = [{ wch: 22 }, { wch: 95 }];
 
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Template_Soal");
-    XLSX.writeFile(wb, "Template_Soal_CBT.xlsx");
+    XLSX.utils.book_append_sheet(wb, wsSoal, 'Template_Soal');
+    XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk_Pengisian');
+
+    try {
+      const wbBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      const blob = new Blob([wbBuffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Template_Soal_CBT.xlsx';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      XLSX.writeFile(wb, 'Template_Soal_CBT.xlsx');
+    }
   };
 
-  const handleUploadExcel = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const parseExcelWorkbook = (wb: XLSX.WorkBook) => {
+    const cellToStr = (val: any): string => {
+      if (val === undefined || val === null) return '';
+      if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE';
+      return String(val).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    };
+
+    const normHeader = (s: string) =>
+      s.toLowerCase().replace(/[\s_\-\.\/\(\)\[\]:'"*]+/g, '').trim();
+
+    const stripHtmlAndTrim = (s: string) =>
+      s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+    const looksLikeTipe = (s: string) =>
+      /^(pg|pilihan\s*ganda|pg\s*kompleks|pilihan\s*ganda\s*kompleks|pgk|mcma|isian|isian\s*singkat|essay|esai|uraian|menjodohkan|jodohkan)$/i.test(
+        s.trim()
+      );
+
+    // Pilih sheet soal (lewati sheet petunjuk jika ada lebih dari 1 sheet)
+    const candidateSheets = wb.SheetNames.filter(
+      name => wb.SheetNames.length === 1 || !/petunjuk|panduan|instruksi|guide|readme/i.test(name)
+    );
+    const sheetsToScan = candidateSheets.length > 0 ? candidateSheets : wb.SheetNames;
+
+    const parsedQuestions: any[] = [];
+
+    for (const sheetName of sheetsToScan) {
+      const ws = wb.Sheets[sheetName];
+      if (!ws) continue;
+
+      // Ambil matriks 2D; raw:false menjaga angka 0, pecahan, persen tetap terbaca utuh sebagai teks tampilan Excel
+      let matrix: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+      if (!matrix || matrix.length === 0) continue;
+
+      // Antisipasi file CSV Indonesia yang tersimpan dalam 1 kolom dipisahkan titik koma (;) atau tab (\t)
+      const nonEmptyCheck = matrix.filter(r => Array.isArray(r) && r.some(c => cellToStr(c) !== ''));
+      if (
+        nonEmptyCheck.length > 0 &&
+        nonEmptyCheck.every(r => r.filter(c => cellToStr(c) !== '').length === 1)
+      ) {
+        const firstLine = cellToStr(nonEmptyCheck[0][0]);
+        const semiCount = (firstLine.match(/;/g) || []).length;
+        const tabCount = (firstLine.match(/\t/g) || []).length;
+        if (semiCount >= 2 || tabCount >= 2) {
+          const delim = tabCount > semiCount ? '\t' : ';';
+          matrix = matrix.map(r => cellToStr(r[0]).split(delim));
+        }
+      }
+
+      type ColKey = 'no' | 'tipe' | 'pertanyaan' | 'opsi_a' | 'opsi_b' | 'opsi_c' | 'opsi_d' | 'opsi_e' | 'kunci' | 'skor';
+      let colMap: Partial<Record<ColKey, number>> = {};
+      let dataStartRow = -1;
+
+      const headerLimit = Math.min(matrix.length, 25);
+      for (let r = 0; r < headerLimit; r++) {
+        const row = matrix[r];
+        if (!Array.isArray(row)) continue;
+
+        const candidateMap: Partial<Record<ColKey, number>> = {};
+        row.forEach((cell, cIdx) => {
+          const raw = cellToStr(cell);
+          if (!raw) return;
+          const h = normHeader(raw);
+
+          if (['no', 'nomor', 'nomorsoal', 'nosoal', 'urut', 'nourut'].includes(h) && candidateMap.no === undefined) {
+            candidateMap.no = cIdx;
+          } else if (
+            ['tipe', 'tipesoal', 'jenis', 'jenissoal', 'bentuk', 'bentuksoal', 'kategori', 'type', 'modelsoal'].includes(h) &&
+            candidateMap.tipe === undefined
+          ) {
+            candidateMap.tipe = cIdx;
+          } else if (
+            [
+              'pertanyaan', 'soal', 'butirsoal', 'tekssoal', 'pertanyaansoal',
+              'pokoksoal', 'uraiansoal', 'narasisoal', 'narasi', 'question', 'stem', 'deskripsipertanyaan'
+            ].includes(h) &&
+            candidateMap.pertanyaan === undefined
+          ) {
+            candidateMap.pertanyaan = cIdx;
+          } else if (['opsia', 'pilihana', 'jawabana', 'optiona', 'choicea', 'a'].includes(h) && candidateMap.opsi_a === undefined) {
+            candidateMap.opsi_a = cIdx;
+          } else if (['opsib', 'pilihanb', 'jawabanb', 'optionb', 'choiceb', 'b'].includes(h) && candidateMap.opsi_b === undefined) {
+            candidateMap.opsi_b = cIdx;
+          } else if (['opsic', 'pilihanc', 'jawabanc', 'optionc', 'choicec', 'c'].includes(h) && candidateMap.opsi_c === undefined) {
+            candidateMap.opsi_c = cIdx;
+          } else if (['opsid', 'pilihand', 'jawaband', 'optiond', 'choiced', 'd'].includes(h) && candidateMap.opsi_d === undefined) {
+            candidateMap.opsi_d = cIdx;
+          } else if (['opsie', 'pilihane', 'jawabane', 'optione', 'choicee', 'e'].includes(h) && candidateMap.opsi_e === undefined) {
+            candidateMap.opsi_e = cIdx;
+          } else if (
+            [
+              'kunci', 'kuncijawaban', 'jawaban', 'jawabanbenar',
+              'indikatorjawaban', 'kuncidanpembahasan', 'key', 'answer', 'correctanswer'
+            ].includes(h) &&
+            candidateMap.kunci === undefined
+          ) {
+            candidateMap.kunci = cIdx;
+          } else if (
+            ['skor', 'skormaks', 'skormaksimal', 'bobot', 'bobotskor', 'bobotnilai', 'nilai', 'poin', 'point', 'score'].includes(h) &&
+            candidateMap.skor === undefined
+          ) {
+            candidateMap.skor = cIdx;
+          }
+        });
+
+        const hasCoreMatch =
+          (candidateMap.pertanyaan !== undefined &&
+            (candidateMap.kunci !== undefined ||
+              candidateMap.opsi_a !== undefined ||
+              candidateMap.tipe !== undefined ||
+              candidateMap.skor !== undefined)) ||
+          (candidateMap.opsi_a !== undefined &&
+            candidateMap.opsi_b !== undefined &&
+            candidateMap.kunci !== undefined);
+
+        if (hasCoreMatch) {
+          // Jika opsi_a & kunci terdeteksi namun kolom pertanyaan memakai nama lain, cari kolom teks sebelum opsi_a
+          if (candidateMap.pertanyaan === undefined && candidateMap.opsi_a !== undefined) {
+            const usedCols = new Set(Object.values(candidateMap));
+            for (let c = 0; c < candidateMap.opsi_a; c++) {
+              if (!usedCols.has(c) && cellToStr(row[c]) !== '') {
+                candidateMap.pertanyaan = c;
+                break;
+              }
+            }
+          }
+          colMap = candidateMap;
+          dataStartRow = r + 1;
+          break;
+        }
+      }
+
+      // Fallback posisional jika guru menghapus baris header dan langsung mengisi soal di baris pertama
+      if (dataStartRow === -1) {
+        const firstIdx = matrix.findIndex(r => Array.isArray(r) && r.some(c => cellToStr(c) !== ''));
+        if (firstIdx === -1) continue;
+        const firstRow = matrix[firstIdx];
+        const c0 = cellToStr(firstRow[0]);
+        const c1 = cellToStr(firstRow[1]);
+
+        if (/^\d+[\.\)]?$/.test(c0) && looksLikeTipe(c1)) {
+          colMap = { no: 0, tipe: 1, pertanyaan: 2, opsi_a: 3, opsi_b: 4, opsi_c: 5, opsi_d: 6, opsi_e: 7, kunci: 8, skor: 9 };
+          dataStartRow = firstIdx;
+        } else if (looksLikeTipe(c0)) {
+          colMap = { tipe: 0, pertanyaan: 1, opsi_a: 2, opsi_b: 3, opsi_c: 4, opsi_d: 5, opsi_e: 6, kunci: 7, skor: 8 };
+          dataStartRow = firstIdx;
+        } else if (/^\d+[\.\)]?$/.test(c0) && c1.length > 2) {
+          colMap = { no: 0, pertanyaan: 1, opsi_a: 2, opsi_b: 3, opsi_c: 4, opsi_d: 5, opsi_e: 6, kunci: 7, skor: 8 };
+          dataStartRow = firstIdx;
+        } else if (c0.length > 2 && firstRow.length >= 6) {
+          colMap = { pertanyaan: 0, opsi_a: 1, opsi_b: 2, opsi_c: 3, opsi_d: 4, opsi_e: 5, kunci: 6, skor: 7 };
+          dataStartRow = firstIdx;
+        } else {
+          continue;
+        }
+      }
+
+      const getCol = (row: any[], key: ColKey) => {
+        const idx = colMap[key];
+        return idx !== undefined && idx < row.length ? cellToStr(row[idx]) : '';
+      };
+
+      const stripOptPrefix = (val: string, letter: string) => {
+        if (!val) return '';
+        const cleaned = val
+          .replace(new RegExp(`^\\s*(?:\\(${letter}\\)|${letter}[\\.\\)])\\s+`, 'i'), '')
+          .trim();
+        return cleaned !== '' ? cleaned : val.trim();
+      };
+
+      for (let r = dataStartRow; r < matrix.length; r++) {
+        const row = matrix[r];
+        if (!Array.isArray(row)) continue;
+
+        const rawTipe = getCol(row, 'tipe');
+        let rawPertanyaan = getCol(row, 'pertanyaan');
+        let rawA = getCol(row, 'opsi_a');
+        let rawB = getCol(row, 'opsi_b');
+        let rawC = getCol(row, 'opsi_c');
+        let rawD = getCol(row, 'opsi_d');
+        let rawE = getCol(row, 'opsi_e');
+        let rawKunci = getCol(row, 'kunci');
+        const rawSkor = getCol(row, 'skor');
+
+        // Lewati baris yang benar-benar kosong (misal hanya nomor urut di kolom No)
+        if (!rawPertanyaan && !rawA && !rawB && !rawC && !rawD && !rawE && !rawKunci) {
+          continue;
+        }
+
+        // Lewati jika baris merupakan pengulangan header tabel
+        if (
+          normHeader(rawPertanyaan) === 'pertanyaan' &&
+          (normHeader(rawKunci).startsWith('kunci') || normHeader(rawA) === 'opsia')
+        ) {
+          continue;
+        }
+
+        // Jika kunci jawaban tertulis menyatu di akhir teks pertanyaan (misal: "Kunci: B" atau "Jawaban: C")
+        if (!rawKunci && rawPertanyaan) {
+          const keyInText = rawPertanyaan.match(/(?:^|\n)\s*(?:kunci(?:\s*jawaban)?|jawaban(?:\s*benar)?)\s*[:=]\s*([^\n]+)\s*$/i);
+          if (keyInText) {
+            rawKunci = keyInText[1].trim();
+            rawPertanyaan = rawPertanyaan.slice(0, keyInText.index).trim();
+          }
+        }
+
+        // Jika opsi A-E di kolom terpisah kosong tetapi tertempel di dalam sel Pertanyaan ("A. ... B. ... C. ... D. ...")
+        if (!rawA && !rawB && rawPertanyaan) {
+          const mA = rawPertanyaan.match(/(?:^|\n)\s*(?:\(A\)|A[\.\)])\s*([^\n]+)/i);
+          const mB = rawPertanyaan.match(/(?:^|\n)\s*(?:\(B\)|B[\.\)])\s*([^\n]+)/i);
+          const mC = rawPertanyaan.match(/(?:^|\n)\s*(?:\(C\)|C[\.\)])\s*([^\n]+)/i);
+          const mD = rawPertanyaan.match(/(?:^|\n)\s*(?:\(D\)|D[\.\)])\s*([^\n]+)/i);
+          const mE = rawPertanyaan.match(/(?:^|\n)\s*(?:\(E\)|E[\.\)])\s*([^\n]+)/i);
+          if (mA && mB) {
+            rawA = mA[1].trim();
+            rawB = mB[1].trim();
+            rawC = mC ? mC[1].trim() : '';
+            rawD = mD ? mD[1].trim() : '';
+            rawE = mE ? mE[1].trim() : '';
+            const splitPos = rawPertanyaan.search(/(?:^|\n)\s*(?:\(A\)|A[\.\)])\s*/i);
+            if (splitPos > 0) {
+              rawPertanyaan = rawPertanyaan.substring(0, splitPos).trim();
+            }
+          }
+        }
+
+        // Normalisasi Tipe Soal
+        const tLower = rawTipe.toLowerCase().trim();
+        let finalTipe: 'PG' | 'PG Kompleks' | 'Isian' | 'Essay' | 'Menjodohkan' = 'PG';
+
+        if (tLower.includes('kompleks') || tLower === 'pgk' || tLower === 'mcma' || tLower.includes('banyak')) {
+          finalTipe = 'PG Kompleks';
+        } else if (tLower.includes('jodoh') || tLower.includes('match') || tLower.includes('pasangan') || tLower.includes('tarik')) {
+          finalTipe = 'Menjodohkan';
+        } else if (tLower.includes('isian') || tLower.includes('singkat') || tLower === 'short') {
+          finalTipe = 'Isian';
+        } else if (tLower.includes('essay') || tLower.includes('esai') || tLower.includes('uraian')) {
+          finalTipe = 'Essay';
+        } else if (tLower.includes('pg') || tLower.includes('pilihan ganda') || tLower === 'multiple choice') {
+          finalTipe = 'PG';
+        } else {
+          // Inferensi otomatis jika sel Tipe dikosongkan
+          const hasAnyOption = !!(rawA || rawB || rawC || rawD || rawE);
+          if (hasAnyOption) {
+            const pairLikeCount = [rawA, rawB, rawC, rawD, rawE].filter(x => /(=|->|=>|➔|\|)/.test(x)).length;
+            if (pairLikeCount >= 2 && (!rawKunci || /otomatis/i.test(rawKunci))) {
+              finalTipe = 'Menjodohkan';
+            } else if (/^[A-E](\s*[,;&]\s*[A-E])+$/i.test(rawKunci.trim())) {
+              finalTipe = 'PG Kompleks';
+            } else {
+              finalTipe = 'PG';
+            }
+          } else if (!rawKunci || rawKunci === '-' || rawKunci.length > 50) {
+            finalTipe = 'Essay';
+          } else {
+            finalTipe = 'Isian';
+          }
+        }
+
+        // Parsing Skor Maksimal
+        const cleanedSkorNum = parseFloat(rawSkor.replace(',', '.').replace(/[^0-9.]/g, ''));
+        const finalSkor = !isNaN(cleanedSkorNum) && cleanedSkorNum > 0 ? Math.round(cleanedSkorNum) : 10;
+
+        // Bangun objek soal per tipe
+        if (finalTipe === 'Menjodohkan') {
+          let pasangan: { id: string; premis: string; respons: string }[] = [];
+          let pengecoh: { id: string; text: string }[] = [];
+
+          // 1. Cek jika opsi_a sudah berupa JSON array
+          let parsedJson = false;
+          if (rawA.startsWith('[')) {
+            try {
+              const pList = JSON.parse(rawA);
+              const rList = JSON.parse(rawB || '[]');
+              const kList = JSON.parse(rawKunci || '[]');
+              if (Array.isArray(pList) && pList.length > 0) {
+                pasangan = pList.map((p: any) => {
+                  const k = Array.isArray(kList) ? kList.find((x: any) => x.premisId === p.id) : null;
+                  const rItem = Array.isArray(rList) ? rList.find((x: any) => x.id === (k?.responsId ?? p.id)) : null;
+                  return {
+                    id: p.id || Math.random().toString(36).substring(2, 9),
+                    premis: stripHtmlAndTrim(p.text || '') ? String(p.text || '').replace(/^<p>|<\/p>$/gi, '') : '',
+                    respons: stripHtmlAndTrim(rItem?.text || '') ? String(rItem?.text || '').replace(/^<p>|<\/p>$/gi, '') : ''
+                  };
+                });
+                if (Array.isArray(rList) && Array.isArray(kList)) {
+                  pengecoh = rList
+                    .filter((ri: any) => !kList.some((k: any) => k.responsId === ri.id))
+                    .map((ri: any) => ({
+                      id: ri.id || Math.random().toString(36).substring(2, 9),
+                      text: String(ri.text || '').replace(/^<p>|<\/p>$/gi, '')
+                    }));
+                }
+                parsedJson = true;
+              }
+            } catch {
+              parsedJson = false;
+            }
+          }
+
+          // 2. Format pasangan di Opsi_A..Opsi_E menggunakan '=', '->', '=>', '➔', atau '|'
+          if (!parsedJson) {
+            const rawOpts = [rawA, rawB, rawC, rawD, rawE].filter(Boolean);
+            const hasPairSeparator = rawOpts.some(o => /(=|->|=>|➔|\|)/.test(o));
+
+            if (hasPairSeparator) {
+              rawOpts.forEach(optStr => {
+                const sepMatch = optStr.match(/^(.*?)\s*(?:->|=>|➔|=|\|)\s*(.+)$/);
+                if (sepMatch) {
+                  pasangan.push({
+                    id: Math.random().toString(36).substring(2, 9),
+                    premis: sepMatch[1].trim(),
+                    respons: sepMatch[2].trim()
+                  });
+                } else if (optStr.trim()) {
+                  pengecoh.push({
+                    id: Math.random().toString(36).substring(2, 9),
+                    text: optStr.trim()
+                  });
+                }
+              });
+            } else if (rawA && rawB) {
+              // 3. Fallback: Opsi_A berisi daftar Premis (; atau baris baru), Opsi_B berisi daftar Respons
+              const pParts = rawA.split(/\n|;/).map(s => s.trim()).filter(Boolean);
+              const rParts = rawB.split(/\n|;/).map(s => s.trim()).filter(Boolean);
+              const maxLen = Math.max(pParts.length, rParts.length);
+              for (let i = 0; i < maxLen; i++) {
+                if (pParts[i] || rParts[i]) {
+                  pasangan.push({
+                    id: Math.random().toString(36).substring(2, 9),
+                    premis: pParts[i] || '',
+                    respons: rParts[i] || ''
+                  });
+                }
+              }
+              if (rawC) {
+                rawC.split(/\n|;/).map(s => s.trim()).filter(Boolean).forEach(txt => {
+                  pengecoh.push({ id: Math.random().toString(36).substring(2, 9), text: txt });
+                });
+              }
+            }
+          }
+
+          if (pasangan.length === 0) {
+            pasangan = [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }];
+          }
+
+          parsedQuestions.push({
+            tempId: Math.random().toString(36).substring(2, 9),
+            tipe: 'Menjodohkan',
+            pertanyaan: rawPertanyaan,
+            opsi_a: '',
+            opsi_b: '',
+            opsi_c: '',
+            opsi_d: '',
+            opsi_e: '',
+            pasangan,
+            pengecoh,
+            kunci: 'OTOMATIS',
+            skor_maks: finalSkor
+          });
+          continue;
+        }
+
+        // Bersihkan duplikasi huruf di depan opsi PG / PG Kompleks
+        const optA = (finalTipe === 'PG' || finalTipe === 'PG Kompleks') ? stripOptPrefix(rawA, 'A') : '';
+        const optB = (finalTipe === 'PG' || finalTipe === 'PG Kompleks') ? stripOptPrefix(rawB, 'B') : '';
+        const optC = (finalTipe === 'PG' || finalTipe === 'PG Kompleks') ? stripOptPrefix(rawC, 'C') : '';
+        const optD = (finalTipe === 'PG' || finalTipe === 'PG Kompleks') ? stripOptPrefix(rawD, 'D') : '';
+        const optE = (finalTipe === 'PG' || finalTipe === 'PG Kompleks') ? stripOptPrefix(rawE, 'E') : '';
+
+        const optionMap: Record<string, string> = { A: optA, B: optB, C: optC, D: optD, E: optE };
+
+        // Normalisasi Kunci Jawaban
+        let finalKunci = rawKunci.trim();
+
+        if (finalTipe === 'PG') {
+          let k = finalKunci.replace(/^(?:kunci(?:\s*jawaban)?|jawaban(?:\s*benar)?|opsi|pilihan)\s*[:=\-]?\s*/i, '').trim();
+          const singleLetterMatch = k.match(/^(?:\(([A-Ea-e])\)|([A-Ea-e])[\.\)]?)$/);
+          if (singleLetterMatch) {
+            finalKunci = (singleLetterMatch[1] || singleLetterMatch[2]).toUpperCase();
+          } else {
+            // Cek apakah guru menulis teks jawaban langsung di kolom Kunci (misal "Jakarta" yang cocok dengan Opsi_A)
+            const normalizedKeyText = stripHtmlAndTrim(k);
+            const matchedEntry = Object.entries(optionMap).find(
+              ([, optVal]) => optVal && stripHtmlAndTrim(optVal) === normalizedKeyText
+            );
+            if (matchedEntry) {
+              finalKunci = matchedEntry[0];
+            } else {
+              // Cek pola "C. Jakarta" atau "(C) Jakarta"
+              const prefixedMatch = k.match(/^\(?([A-Ea-e])\)?[\.\)\s:\-]+(.+)$/);
+              if (prefixedMatch) {
+                finalKunci = prefixedMatch[1].toUpperCase();
+              } else {
+                finalKunci = k.toUpperCase();
+              }
+            }
+          }
+        } else if (finalTipe === 'PG Kompleks') {
+          const k = finalKunci.replace(/^(?:kunci(?:\s*jawaban)?|jawaban(?:\s*benar)?|opsi|pilihan)\s*[:=\-]?\s*/i, '').trim();
+          const rawTokens = k.split(/\s*(?:,|;|&|\bdan\b|\/)\s*/i).map(t => t.trim()).filter(Boolean);
+          const lettersSet = new Set<string>();
+
+          rawTokens.forEach(tok => {
+            const single = tok.match(/^(?:\(([A-Ea-e])\)|([A-Ea-e])[\.\)]?)$/);
+            if (single) {
+              lettersSet.add((single[1] || single[2]).toUpperCase());
+              return;
+            }
+            const normTok = stripHtmlAndTrim(tok);
+            const matchedOpt = Object.entries(optionMap).find(
+              ([, optVal]) => optVal && stripHtmlAndTrim(optVal) === normTok
+            );
+            if (matchedOpt) {
+              lettersSet.add(matchedOpt[0]);
+              return;
+            }
+            const pref = tok.match(/^\(?([A-Ea-e])\)?[\.\)\s:\-]+/);
+            if (pref) {
+              lettersSet.add(pref[1].toUpperCase());
+              return;
+            }
+            if (/^[A-Ea-e]{2,5}$/.test(tok)) {
+              tok.toUpperCase().split('').forEach(ch => lettersSet.add(ch));
+            }
+          });
+
+          const sorted = Array.from(lettersSet).filter(ch => ['A', 'B', 'C', 'D', 'E'].includes(ch)).sort();
+          finalKunci = sorted.length > 0 ? sorted.join(', ') : k.toUpperCase();
+        } else if (finalTipe === 'Essay') {
+          finalKunci = finalKunci || '-';
+        }
+
+        parsedQuestions.push({
+          tempId: Math.random().toString(36).substring(2, 9),
+          tipe: finalTipe,
+          pertanyaan: rawPertanyaan,
+          opsi_a: optA,
+          opsi_b: optB,
+          opsi_c: optC,
+          opsi_d: optD,
+          opsi_e: optE,
+          kunci: finalKunci,
+          skor_maks: finalSkor
+        });
+      }
+
+      // Jika sudah menemukan soal valid di sheet utama, hentikan scan sheet lain
+      if (parsedQuestions.length > 0) break;
+    }
+
+    return parsedQuestions;
+  };
+
+  const handleUploadExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!selectedPaket) {
-      alert('Pilih Paket Soal terlebih dahulu sebelum mengunggah Excel!');
-      e.target.value = '';
-      return;
-    }
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const wb = XLSX.read(arrayBuffer, { type: 'array' });
+      const extractedQuestions = parseExcelWorkbook(wb);
 
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsname = wb.SheetNames[0];
-        const ws = wb.Sheets[wsname];
-        const data = XLSX.utils.sheet_to_json(ws);
-
-        if (data.length === 0) {
-          alert('Excel kosong!');
-          return;
-        }
-
-        const confirmUpload = confirm(`Ditemukan ${data.length} baris soal. Proses unggah ke database sekarang?`);
-        if (!confirmUpload) return;
-
-        const payloadRows = data.map((row: any) => {
-          let t = String(row.Tipe || 'PG').trim();
-          // Normalisasi tipe soal
-          if (t.toLowerCase().includes('isian')) t = 'Isian';
-          else if (t.toLowerCase().includes('essay') || t.toLowerCase().includes('esai')) t = 'Essay';
-          else if (t.toLowerCase().includes('kompleks')) t = 'PG Kompleks';
-          else t = 'PG';
-
-          return {
-            paket_id: selectedPaket,
-            tipe: t,
-            pertanyaan: String(row.Pertanyaan || ''),
-            opsi_a: String(row.Opsi_A || ''),
-            opsi_b: String(row.Opsi_B || ''),
-            opsi_c: String(row.Opsi_C || ''),
-            opsi_d: String(row.Opsi_D || ''),
-            opsi_e: String(row.Opsi_E || ''),
-            kunci: String(row.Kunci || ''),
-            skor_maks: Number(row.Skor) || 10
-          };
-        });
-
-        const soalPayloads = payloadRows.map((row: any) => {
-          const { paket_id, ...rest } = row;
-          return rest;
-        });
-
-        const { data: insertedSoal, error } = await supabase.from('soal').insert(soalPayloads).select();
-        
-        if (error) {
-          alert('Gagal mengunggah soal: ' + error.message);
-        } else if (insertedSoal) {
-          const paketSoalPayloads = insertedSoal.map(s => ({
-            paket_id: selectedPaket,
-            soal_id: s.id
-          }));
-          const { error: relError } = await supabase.from('paket_soal').insert(paketSoalPayloads);
-          if (relError) {
-             alert('Gagal menghubungkan soal ke paket: ' + relError.message);
-          } else {
-             alert(`${payloadRows.length} Soal berhasil diunggah dari Excel!`);
-          }
-        }
-      } catch (err: any) {
-        alert('Gagal membaca Excel: ' + err.message);
+      if (extractedQuestions.length === 0) {
+        alert(
+          'Tidak ditemukan butir soal yang valid di dalam file Excel tersebut.\n\nPastikan terdapat kolom Pertanyaan, Opsi_A s.d. Opsi_D (untuk PG), dan Kunci sesuai Template Excel.'
+        );
+        e.target.value = '';
+        return;
       }
-      
-      // Reset input file
+
+      // Tampilkan langsung seluruh soal, opsi jawaban, dan kunci di Modal Preview & Edit Massal
+      setBulkQuestions(extractedQuestions);
+      setBulkTargetPaket(selectedPaket || (paketList.length === 1 ? paketList[0].id : ''));
+      setBulkSourceLabel('Impor Excel');
+      setShowBulkPreviewModal(true);
+    } catch (err: any) {
+      console.error('Excel Import Error:', err);
+      alert('Gagal membaca file Excel: ' + (err?.message || 'Format file tidak dikenali.'));
+    } finally {
       e.target.value = '';
-    };
-    reader.readAsBinaryString(file);
+    }
   };
   // -------------------------
 
@@ -391,6 +875,7 @@ export default function TambahSoalPage() {
       if (data.is_bulk && Array.isArray(data.result) && data.result.length > 0) {
         setBulkQuestions(data.result);
         setBulkTargetPaket(selectedPaket);
+        setBulkSourceLabel('AI Massal');
         setShowAIModal(false);
         setShowBulkPreviewModal(true);
         setAiPrompt('');
@@ -499,6 +984,7 @@ export default function TambahSoalPage() {
 
       setBulkQuestions(data.result);
       setBulkTargetPaket(selectedPaket);
+      setBulkSourceLabel('Scan Foto');
       setShowAIModal(false);
       setShowBulkPreviewModal(true);
       setScanImageBase64('');
@@ -570,6 +1056,7 @@ export default function TambahSoalPage() {
 
       setBulkQuestions(data.result);
       setBulkTargetPaket(selectedPaket);
+      setBulkSourceLabel('Modul / RPP');
       setShowAIModal(false);
       setShowBulkPreviewModal(true);
       setModulFileBase64('');
@@ -585,7 +1072,37 @@ export default function TambahSoalPage() {
   const handleUpdateBulkQuestion = (index: number, field: string, value: any) => {
     setBulkQuestions(prev => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
+      const nextItem = { ...updated[index], [field]: value };
+      if (field === 'tipe' && value === 'Menjodohkan' && (!Array.isArray(nextItem.pasangan) || nextItem.pasangan.length === 0)) {
+        nextItem.pasangan = [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }];
+        nextItem.pengecoh = nextItem.pengecoh || [];
+        nextItem.kunci = 'OTOMATIS';
+      }
+      updated[index] = nextItem;
+      return updated;
+    });
+  };
+
+  const handleToggleBulkOptionKey = (index: number, letter: string) => {
+    setBulkQuestions(prev => {
+      const updated = [...prev];
+      const q = { ...updated[index] };
+      if (q.tipe === 'PG Kompleks') {
+        const currentKeys = String(q.kunci || '')
+          .split(',')
+          .map(s => s.trim().toUpperCase())
+          .filter(s => ['A', 'B', 'C', 'D', 'E'].includes(s));
+        const nextSet = new Set(currentKeys);
+        if (nextSet.has(letter)) {
+          if (nextSet.size > 1) nextSet.delete(letter);
+        } else {
+          nextSet.add(letter);
+        }
+        q.kunci = Array.from(nextSet).sort().join(', ');
+      } else {
+        q.kunci = letter;
+      }
+      updated[index] = q;
       return updated;
     });
   };
@@ -600,18 +1117,21 @@ export default function TambahSoalPage() {
   };
 
   const handleAddBlankBulkQuestion = () => {
+    const defaultTipe = tipe || 'PG';
     setBulkQuestions(prev => [
       ...prev,
       {
         tempId: Math.random().toString(36).substring(7),
-        tipe: tipe || 'PG',
+        tipe: defaultTipe,
         pertanyaan: '',
         opsi_a: '',
         opsi_b: '',
         opsi_c: '',
         opsi_d: '',
         opsi_e: '',
-        kunci: 'A',
+        pasangan: defaultTipe === 'Menjodohkan' ? [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }] : [],
+        pengecoh: [],
+        kunci: defaultTipe === 'Menjodohkan' ? 'OTOMATIS' : defaultTipe === 'Essay' ? '-' : 'A',
         skor_maks: 10
       }
     ]);
@@ -619,7 +1139,7 @@ export default function TambahSoalPage() {
 
   const handleSaveBulkQuestions = async () => {
     if (!bulkTargetPaket) {
-      alert('Silakan pilih Paket Soal tujuan terlebih dahulu!');
+      alert('Silakan pilih Paket Soal tujuan terlebih dahulu di bagian atas modal!');
       return;
     }
 
@@ -628,37 +1148,160 @@ export default function TambahSoalPage() {
       return;
     }
 
+    // Validasi kelengkapan tiap butir soal (Soal, Opsi Jawaban, dan Kunci Jawaban)
     for (let i = 0; i < bulkQuestions.length; i++) {
       const q = bulkQuestions[i];
-      if (!q.pertanyaan || q.pertanyaan.trim() === '') {
+      const qTipe = q.tipe || 'PG';
+      const pertanyaanTxt = String(q.pertanyaan ?? '').trim();
+
+      if (!pertanyaanTxt) {
         alert(`Soal No. ${i + 1} belum memiliki teks pertanyaan!`);
         return;
       }
-      if (!q.kunci || q.kunci.trim() === '') {
-        alert(`Soal No. ${i + 1} belum memiliki kunci jawaban!`);
-        return;
+
+      if (qTipe === 'PG' || qTipe === 'PG Kompleks') {
+        const optMap: Record<string, string> = {
+          A: String(q.opsi_a ?? '').trim(),
+          B: String(q.opsi_b ?? '').trim(),
+          C: String(q.opsi_c ?? '').trim(),
+          D: String(q.opsi_d ?? '').trim(),
+          E: String(q.opsi_e ?? '').trim()
+        };
+        const filledOpts = Object.values(optMap).filter(Boolean);
+        if (filledOpts.length < 2) {
+          alert(`Soal No. ${i + 1} (${qTipe}) wajib memiliki minimal 2 opsi jawaban terisi (misal Opsi A dan Opsi B)!`);
+          return;
+        }
+
+        const rawKey = String(q.kunci ?? '').trim().toUpperCase();
+        if (!rawKey) {
+          alert(`Soal No. ${i + 1} (${qTipe}) belum memiliki kunci jawaban!`);
+          return;
+        }
+
+        if (qTipe === 'PG') {
+          if (!['A', 'B', 'C', 'D', 'E'].includes(rawKey)) {
+            alert(`Soal No. ${i + 1} (PG): Kunci jawaban harus berupa salah satu huruf A, B, C, D, atau E!`);
+            return;
+          }
+          if (!optMap[rawKey]) {
+            alert(`Soal No. ${i + 1} (PG): Kunci jawaban diset ke Opsi ${rawKey}, tetapi teks Opsi ${rawKey} masih kosong!`);
+            return;
+          }
+        } else {
+          const keys = rawKey.split(',').map(k => k.trim()).filter(Boolean);
+          if (keys.length === 0 || keys.some(k => !['A', 'B', 'C', 'D', 'E'].includes(k))) {
+            alert(`Soal No. ${i + 1} (PG Kompleks): Kunci jawaban harus berupa huruf A–E yang dipisahkan koma (contoh: A, C)!`);
+            return;
+          }
+          const emptyKeyOpt = keys.find(k => !optMap[k]);
+          if (emptyKeyOpt) {
+            alert(`Soal No. ${i + 1} (PG Kompleks): Kunci mencantumkan Opsi ${emptyKeyOpt}, tetapi teks Opsi ${emptyKeyOpt} kosong!`);
+            return;
+          }
+        }
+      } else if (qTipe === 'Isian') {
+        if (!String(q.kunci ?? '').trim()) {
+          alert(`Soal No. ${i + 1} (Isian Singkat) belum memiliki kunci jawaban!`);
+          return;
+        }
+      } else if (qTipe === 'Menjodohkan') {
+        const pairs = Array.isArray(q.pasangan) ? q.pasangan : [];
+        const validPairs = pairs.filter((p: any) => String(p?.premis ?? '').trim() && String(p?.respons ?? '').trim());
+        if (validPairs.length === 0) {
+          alert(`Soal No. ${i + 1} (Menjodohkan) wajib memiliki minimal 1 pasangan Premis dan Respons yang terisi lengkap!`);
+          return;
+        }
       }
     }
 
     setIsSavingBulk(true);
     try {
-      const wrapHTML = (txt: string) => {
-        if (!txt) return '';
-        if (txt.trim().startsWith('<')) return txt;
-        return `<p>${txt}</p>`;
+      const wrapHTML = (txt: any) => {
+        if (txt === undefined || txt === null) return '';
+        const str = String(txt).trim();
+        if (!str) return '';
+        if (/^<(p|div|ul|ol|h[1-6]|table|blockquote|img)(?=[\s>/])/i.test(str)) {
+          return str;
+        }
+        const safe = str
+          .replace(/&(?!(?:amp|lt|gt|quot|#39|nbsp);)/g, '&amp;')
+          .replace(/<(?!(?:\/?(?:p|div|span|b|strong|i|em|u|s|sub|sup|br|ul|ol|li|h[1-6]|blockquote|code|pre|img)(?=[\s>/])))/gi, '&lt;')
+          .replace(/\n/g, '<br/>');
+        return `<p>${safe}</p>`;
       };
 
-      const payloads = bulkQuestions.map(q => ({
-        tipe: q.tipe || 'PG',
-        pertanyaan: wrapHTML(q.pertanyaan),
-        opsi_a: (q.tipe === 'PG' || q.tipe === 'PG Kompleks') ? wrapHTML(q.opsi_a) : null,
-        opsi_b: (q.tipe === 'PG' || q.tipe === 'PG Kompleks') ? wrapHTML(q.opsi_b) : null,
-        opsi_c: (q.tipe === 'PG' || q.tipe === 'PG Kompleks') ? wrapHTML(q.opsi_c) : null,
-        opsi_d: (q.tipe === 'PG' || q.tipe === 'PG Kompleks') ? wrapHTML(q.opsi_d) : null,
-        opsi_e: (q.tipe === 'PG' || q.tipe === 'PG Kompleks') && q.opsi_e ? wrapHTML(q.opsi_e) : null,
-        kunci: String(q.kunci || '').toUpperCase().trim(),
-        skor_maks: Number(q.skor_maks) || 10
-      }));
+      const payloads = bulkQuestions.map(q => {
+        const qTipe = q.tipe || 'PG';
+
+        if (qTipe === 'Menjodohkan') {
+          const rawPairs = (Array.isArray(q.pasangan) ? q.pasangan : []).filter(
+            (p: any) => String(p?.premis ?? '').trim() && String(p?.respons ?? '').trim()
+          );
+          const pairsWithIds = rawPairs.map((p: any) => ({
+            id: p.id || Math.random().toString(36).substring(2, 9),
+            premis: wrapHTML(p.premis),
+            respons: wrapHTML(p.respons)
+          }));
+          const rawDistractors = Array.isArray(q.pengecoh) ? q.pengecoh : [];
+          const distractorsWithIds = rawDistractors
+            .map((d: any) => (typeof d === 'string' ? { id: Math.random().toString(36).substring(2, 9), text: d } : d))
+            .filter((d: any) => String(d?.text ?? '').trim())
+            .map((d: any) => ({
+              id: d.id || Math.random().toString(36).substring(2, 9),
+              text: wrapHTML(d.text)
+            }));
+
+          const premisList = pairsWithIds.map((p: any) => ({ id: p.id, text: p.premis }));
+          const responsList = pairsWithIds
+            .map((p: any) => ({ id: p.id, text: p.respons }))
+            .concat(distractorsWithIds);
+          const kunciMap = pairsWithIds.map((p: any) => ({ premisId: p.id, responsId: p.id }));
+
+          return {
+            tipe: 'Menjodohkan',
+            pertanyaan: wrapHTML(q.pertanyaan),
+            opsi_a: JSON.stringify(premisList),
+            opsi_b: JSON.stringify(responsList),
+            opsi_c: null,
+            opsi_d: null,
+            opsi_e: null,
+            kunci: JSON.stringify(kunciMap),
+            skor_maks: Number(q.skor_maks) || 10
+          };
+        }
+
+        const isChoice = qTipe === 'PG' || qTipe === 'PG Kompleks';
+        let finalKey = String(q.kunci ?? '').trim();
+        if (qTipe === 'PG') {
+          finalKey = finalKey.toUpperCase();
+        } else if (qTipe === 'PG Kompleks') {
+          finalKey = Array.from(
+            new Set(
+              finalKey
+                .split(',')
+                .map(k => k.trim().toUpperCase())
+                .filter(k => ['A', 'B', 'C', 'D', 'E'].includes(k))
+            )
+          )
+            .sort()
+            .join(', ');
+        } else if (qTipe === 'Essay' && !finalKey) {
+          finalKey = '-';
+        }
+
+        return {
+          tipe: qTipe,
+          pertanyaan: wrapHTML(q.pertanyaan),
+          opsi_a: isChoice && String(q.opsi_a ?? '').trim() ? wrapHTML(q.opsi_a) : null,
+          opsi_b: isChoice && String(q.opsi_b ?? '').trim() ? wrapHTML(q.opsi_b) : null,
+          opsi_c: isChoice && String(q.opsi_c ?? '').trim() ? wrapHTML(q.opsi_c) : null,
+          opsi_d: isChoice && String(q.opsi_d ?? '').trim() ? wrapHTML(q.opsi_d) : null,
+          opsi_e: isChoice && String(q.opsi_e ?? '').trim() ? wrapHTML(q.opsi_e) : null,
+          kunci: finalKey,
+          skor_maks: Number(q.skor_maks) || 10
+        };
+      });
 
       // Insert ke tabel soal
       const { data: insertedSoal, error: errInsert } = await supabase
@@ -674,11 +1317,12 @@ export default function TambahSoalPage() {
         soal_id: s.id
       }));
 
-      const { error: errRel } = await supabase.from('paket_soal').insert(relPayloads);
+      const { error: errRel } = await supabase.from('paket_soal').upsert(relPayloads, { onConflict: 'paket_id,soal_id' });
       if (errRel) throw errRel;
 
       const namaPaket = paketList.find(p => p.id === bulkTargetPaket)?.nama_paket || 'Paket Ujian';
-      alert(`🎉 Berhasil! Sebanyak ${insertedSoal.length} soal berhasil disimpan ke ${namaPaket} dan Bank Soal!`);
+      setLastSavedInfo({ count: insertedSoal.length, paketId: bulkTargetPaket, namaPaket });
+      alert(`🎉 Berhasil! Sebanyak ${insertedSoal.length} soal lengkap dengan opsi dan kunci jawaban berhasil disimpan ke "${namaPaket}"!`);
 
       setShowBulkPreviewModal(false);
       setBulkQuestions([]);
@@ -729,21 +1373,53 @@ export default function TambahSoalPage() {
             type="button"
             onClick={downloadTemplateExcel}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs md:text-sm font-bold transition-colors"
+            title="Unduh Format Template Excel Lengkap (PG, PG Kompleks, Isian, Essay, Menjodohkan)"
           >
             <Download size={15} /> Template Excel
           </button>
           
-          <label className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs md:text-sm font-bold transition-colors cursor-pointer">
+          <label
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-xs md:text-sm font-bold transition-colors cursor-pointer"
+            title="Impor Soal dari File Excel (.xlsx, .xls, .csv) ke Preview"
+          >
             <FileSpreadsheet size={15} /> Upload Excel
             <input 
               type="file" 
-              accept=".xlsx, .xls" 
+              accept=".xlsx, .xls, .csv" 
               className="hidden" 
               onChange={handleUploadExcel} 
             />
           </label>
         </div>
       </div>
+
+      {lastSavedInfo && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="text-emerald-600 shrink-0" size={22} />
+            <div className="text-sm text-emerald-900">
+              <span className="font-extrabold">{lastSavedInfo.count} butir soal</span> berhasil disimpan ke paket{' '}
+              <span className="font-extrabold">&ldquo;{lastSavedInfo.namaPaket}&rdquo;</span> lengkap dengan opsi dan kunci jawaban.
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={`/admin/soal?paket=${encodeURIComponent(lastSavedInfo.paketId)}`}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-colors"
+            >
+              Lihat di Kelola Soal →
+            </a>
+            <button
+              type="button"
+              onClick={() => setLastSavedInfo(null)}
+              className="p-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg transition-colors"
+              title="Tutup info"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
@@ -1472,18 +2148,31 @@ export default function TambahSoalPage() {
             {/* Header */}
             <div className="p-4 md:px-6 md:py-4 bg-slate-900 text-white flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-600/80 border border-indigo-400/30 flex items-center justify-center text-white shrink-0">
-                  <Sparkles size={20} className="text-amber-300" />
+                <div className={clsx(
+                  "w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 border",
+                  bulkSourceLabel === 'Impor Excel'
+                    ? "bg-emerald-600/85 border-emerald-400/40"
+                    : "bg-indigo-600/80 border-indigo-400/30"
+                )}>
+                  {bulkSourceLabel === 'Impor Excel' ? (
+                    <FileSpreadsheet size={20} className="text-emerald-100" />
+                  ) : (
+                    <Sparkles size={20} className="text-amber-300" />
+                  )}
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-lg md:text-xl font-black text-white">Preview & Edit Soal AI Massal</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg md:text-xl font-black text-white">
+                      {bulkSourceLabel === 'Impor Excel'
+                        ? 'Preview & Edit Impor Soal Excel'
+                        : `Preview & Edit Soal (${bulkSourceLabel})`}
+                    </h3>
                     <span className="bg-indigo-500/30 text-indigo-200 text-xs px-2.5 py-0.5 rounded-full font-bold border border-indigo-400/30">
                       {bulkQuestions.length} Butir Soal
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Periksa, edit teks pertanyaan, opsi jawaban, kunci, atau hapus nomor sebelum disimpan.
+                    Periksa kelengkapan teks soal, opsi jawaban, dan kunci jawaban sebelum disimpan ke Paket Ujian.
                   </p>
                 </div>
               </div>
@@ -1520,120 +2209,336 @@ export default function TambahSoalPage() {
 
             {/* Scrollable Questions List */}
             <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50 space-y-6">
-              {bulkQuestions.map((q, idx) => (
-                <div key={q.tempId || idx} className="bg-white rounded-xl border-2 border-slate-200 p-5 shadow-sm hover:border-indigo-300 transition-colors">
-                  {/* Card Header */}
-                  <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
-                    <div className="flex items-center gap-2">
-                      <span className="w-8 h-8 rounded-lg bg-indigo-600 text-white font-black flex items-center justify-center text-sm shadow-sm">
-                        {idx + 1}
-                      </span>
-                      <span className="text-xs font-extrabold uppercase px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        {q.tipe || 'PG'}
-                      </span>
+              {bulkQuestions.map((q, idx) => {
+                const qTipe = q.tipe || 'PG';
+                const isChoiceTipe = qTipe === 'PG' || qTipe === 'PG Kompleks';
+                const keyLetters = isChoiceTipe
+                  ? String(q.kunci || '')
+                      .split(',')
+                      .map(k => k.trim().toUpperCase())
+                      .filter(Boolean)
+                  : [];
+
+                // Cek status kelengkapan per butir soal
+                let warningMsg = '';
+                if (!String(q.pertanyaan ?? '').trim()) {
+                  warningMsg = 'Pertanyaan kosong';
+                } else if (isChoiceTipe) {
+                  const optMap: Record<string, string> = {
+                    A: String(q.opsi_a ?? '').trim(),
+                    B: String(q.opsi_b ?? '').trim(),
+                    C: String(q.opsi_c ?? '').trim(),
+                    D: String(q.opsi_d ?? '').trim(),
+                    E: String(q.opsi_e ?? '').trim()
+                  };
+                  const filledCount = Object.values(optMap).filter(Boolean).length;
+                  if (filledCount < 2) {
+                    warningMsg = 'Minimal 2 opsi jawaban harus diisi';
+                  } else if (keyLetters.length === 0 || keyLetters.some(k => !['A', 'B', 'C', 'D', 'E'].includes(k))) {
+                    warningMsg = 'Kunci jawaban belum valid (pilih A–E)';
+                  } else if (keyLetters.some(k => !optMap[k])) {
+                    warningMsg = `Teks opsi kunci (${keyLetters.find(k => !optMap[k])}) kosong`;
+                  }
+                } else if (qTipe === 'Isian' && !String(q.kunci ?? '').trim()) {
+                  warningMsg = 'Kunci isian kosong';
+                } else if (qTipe === 'Menjodohkan') {
+                  const pairs = Array.isArray(q.pasangan) ? q.pasangan : [];
+                  const validPairs = pairs.filter((p: any) => String(p?.premis ?? '').trim() && String(p?.respons ?? '').trim());
+                  if (validPairs.length === 0) warningMsg = 'Pasangan menjodohkan belum lengkap';
+                }
+
+                return (
+                  <div
+                    key={q.tempId || idx}
+                    className={clsx(
+                      "bg-white rounded-xl border-2 p-5 shadow-sm transition-colors",
+                      warningMsg ? "border-amber-300" : "border-slate-200 hover:border-indigo-300"
+                    )}
+                  >
+                    {/* Card Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="w-8 h-8 rounded-lg bg-indigo-600 text-white font-black flex items-center justify-center text-sm shadow-sm">
+                          {idx + 1}
+                        </span>
+                        <select
+                          value={qTipe}
+                          onChange={(e) => handleUpdateBulkQuestion(idx, 'tipe', e.target.value)}
+                          className="text-xs font-extrabold uppercase px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 outline-none cursor-pointer focus:border-indigo-500"
+                        >
+                          <option value="PG">PG (Pilihan Ganda)</option>
+                          <option value="PG Kompleks">PG Kompleks</option>
+                          <option value="Isian">Isian Singkat</option>
+                          <option value="Essay">Essay / Uraian</option>
+                          <option value="Menjodohkan">Menjodohkan</option>
+                        </select>
+
+                        {warningMsg ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                            <AlertCircle size={13} className="text-amber-600" /> {warningMsg}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 size={13} className="text-emerald-600" /> Lengkap
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        onClick={() => handleDeleteBulkQuestion(idx)}
+                        className="flex items-center gap-1 text-xs font-bold text-rose-500 hover:text-rose-700 hover:bg-rose-50 px-2 py-1 rounded-lg transition-colors"
+                        title="Hapus soal ini"
+                      >
+                        <Trash2 size={16} /> Hapus
+                      </button>
                     </div>
 
-                    <button
-                      onClick={() => handleDeleteBulkQuestion(idx)}
-                      className="flex items-center gap-1 text-xs font-bold text-rose-500 hover:text-rose-700 hover:bg-rose-50 px-2 py-1 rounded-lg transition-colors"
-                      title="Hapus soal ini"
-                    >
-                      <Trash2 size={16} /> Hapus
-                    </button>
-                  </div>
-
-                  {/* Pertanyaan */}
-                  <div className="mb-4">
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Pertanyaan Soal:
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={q.pertanyaan || ''}
-                      onChange={(e) => handleUpdateBulkQuestion(idx, 'pertanyaan', e.target.value)}
-                      placeholder="Ketik atau edit pertanyaan..."
-                      className="w-full border-2 border-slate-200 rounded-xl p-3 text-sm font-medium text-slate-800 focus:border-indigo-500 outline-none transition-colors"
-                    />
-                  </div>
-
-                  {/* Options (for PG or PG Kompleks) */}
-                  {(q.tipe === 'PG' || q.tipe === 'PG Kompleks' || !q.tipe) && (
+                    {/* Pertanyaan */}
                     <div className="mb-4">
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                        Pilihan Jawaban (A - E):
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                        Pertanyaan Soal:
                       </label>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {(['a', 'b', 'c', 'd', 'e'] as const).map((opt) => {
-                          const optKey = `opsi_${opt}`;
-                          const letter = opt.toUpperCase();
-                          const isCorrect = String(q.kunci || '').toUpperCase().includes(letter);
-                          return (
-                            <div
-                              key={opt}
-                              className={`flex items-start gap-2 p-2 rounded-xl border transition-all ${
-                                isCorrect
-                                  ? 'bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-400'
-                                  : 'bg-slate-50 border-slate-200'
-                              } ${opt === 'e' ? 'md:col-span-2' : ''}`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateBulkQuestion(idx, 'kunci', letter)}
-                                className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 mt-1 transition-all ${
+                      <textarea
+                        rows={3}
+                        value={q.pertanyaan ?? ''}
+                        onChange={(e) => handleUpdateBulkQuestion(idx, 'pertanyaan', e.target.value)}
+                        placeholder="Ketik atau edit pertanyaan..."
+                        className="w-full border-2 border-slate-200 rounded-xl p-3 text-sm font-medium text-slate-800 focus:border-indigo-500 outline-none transition-colors"
+                      />
+                    </div>
+
+                    {/* Options (for PG or PG Kompleks) */}
+                    {isChoiceTipe && (
+                      <div className="mb-4">
+                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                          Pilihan Jawaban (A - E){qTipe === 'PG Kompleks' ? ' — Klik beberapa huruf untuk kunci ganda' : ''}:
+                        </label>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {(['a', 'b', 'c', 'd', 'e'] as const).map((opt) => {
+                            const optKey = `opsi_${opt}`;
+                            const letter = opt.toUpperCase();
+                            const isCorrect = keyLetters.includes(letter);
+                            return (
+                              <div
+                                key={opt}
+                                className={`flex items-start gap-2 p-2 rounded-xl border transition-all ${
                                   isCorrect
-                                    ? 'bg-emerald-600 text-white shadow-sm'
-                                    : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                                }`}
-                                title={`Jadikan ${letter} sebagai Kunci Jawaban`}
+                                    ? 'bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-400'
+                                    : 'bg-slate-50 border-slate-200'
+                                } ${opt === 'e' ? 'md:col-span-2' : ''}`}
                               >
-                                {letter}
-                              </button>
-                              <textarea
-                                rows={2}
-                                value={q[optKey] || ''}
-                                onChange={(e) => handleUpdateBulkQuestion(idx, optKey, e.target.value)}
-                                placeholder={`Opsi ${letter}${opt === 'e' ? ' (Opsional)' : ''}`}
-                                className="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs font-medium text-slate-800 focus:border-indigo-500 outline-none resize-none"
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleBulkOptionKey(idx, letter)}
+                                  className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 mt-1 transition-all ${
+                                    isCorrect
+                                      ? 'bg-emerald-600 text-white shadow-sm'
+                                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                  }`}
+                                  title={
+                                    qTipe === 'PG Kompleks'
+                                      ? `Tambah/lepas ${letter} dari Kunci Jawaban`
+                                      : `Jadikan ${letter} sebagai Kunci Jawaban`
+                                  }
+                                >
+                                  {letter}
+                                </button>
+                                <textarea
+                                  rows={2}
+                                  value={q[optKey] ?? ''}
+                                  onChange={(e) => handleUpdateBulkQuestion(idx, optKey, e.target.value)}
+                                  placeholder={`Opsi ${letter}${opt === 'e' ? ' (Opsional)' : ''}`}
+                                  className="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs font-medium text-slate-800 focus:border-indigo-500 outline-none resize-none"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pasangan Menjodohkan */}
+                    {qTipe === 'Menjodohkan' && (
+                      <div className="mb-4 p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-extrabold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
+                            <Link2 size={14} /> Pasangan Premis (Kiri) & Respons Benar (Kanan)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextPairs = [
+                                ...(Array.isArray(q.pasangan) ? q.pasangan : []),
+                                { id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }
+                              ];
+                              handleUpdateBulkQuestion(idx, 'pasangan', nextPairs);
+                            }}
+                            className="text-xs font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1"
+                          >
+                            <Plus size={13} /> Tambah Pasangan
+                          </button>
+                        </div>
+
+                        <div className="space-y-2">
+                          {(Array.isArray(q.pasangan) ? q.pasangan : []).map((pair: any, pIdx: number) => (
+                            <div key={pair.id || pIdx} className="flex flex-col sm:flex-row items-center gap-2 bg-white p-2.5 rounded-lg border border-amber-200">
+                              <input
+                                type="text"
+                                value={pair.premis ?? ''}
+                                onChange={(e) => {
+                                  const nextPairs = [...q.pasangan];
+                                  nextPairs[pIdx] = { ...nextPairs[pIdx], premis: e.target.value };
+                                  handleUpdateBulkQuestion(idx, 'pasangan', nextPairs);
+                                }}
+                                placeholder={`Premis ${pIdx + 1} (Kiri)`}
+                                className="w-full flex-1 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 outline-none"
                               />
+                              <span className="text-amber-600 font-black text-xs">=</span>
+                              <input
+                                type="text"
+                                value={pair.respons ?? ''}
+                                onChange={(e) => {
+                                  const nextPairs = [...q.pasangan];
+                                  nextPairs[pIdx] = { ...nextPairs[pIdx], respons: e.target.value };
+                                  handleUpdateBulkQuestion(idx, 'pasangan', nextPairs);
+                                }}
+                                placeholder={`Respons Benar ${pIdx + 1} (Kanan)`}
+                                className="w-full flex-1 border border-emerald-200 bg-emerald-50/40 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-500 outline-none"
+                              />
+                              {q.pasangan.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextPairs = q.pasangan.filter((_: any, i: number) => i !== pIdx);
+                                    handleUpdateBulkQuestion(idx, 'pasangan', nextPairs);
+                                  }}
+                                  className="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition-colors"
+                                  title="Hapus pasangan"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
                             </div>
-                          );
-                        })}
+                          ))}
+                        </div>
+
+                        {/* Pengecoh Menjodohkan */}
+                        <div className="pt-2 border-t border-amber-200/70">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[11px] font-bold text-slate-600">Jawaban Pengecoh Kanan (Opsional):</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextDistractors = [
+                                  ...(Array.isArray(q.pengecoh) ? q.pengecoh : []),
+                                  { id: Math.random().toString(36).substring(2, 9), text: '' }
+                                ];
+                                handleUpdateBulkQuestion(idx, 'pengecoh', nextDistractors);
+                              }}
+                              className="text-[11px] font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 px-2 py-0.5 rounded-md transition-colors flex items-center gap-1"
+                            >
+                              <Plus size={12} /> Pengecoh
+                            </button>
+                          </div>
+                          {Array.isArray(q.pengecoh) && q.pengecoh.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {q.pengecoh.map((dist: any, dIdx: number) => {
+                                const distText = typeof dist === 'string' ? dist : (dist?.text ?? '');
+                                return (
+                                  <div key={dist?.id || dIdx} className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
+                                    <input
+                                      type="text"
+                                      value={distText}
+                                      onChange={(e) => {
+                                        const nextD = [...q.pengecoh];
+                                        nextD[dIdx] = typeof dist === 'string' ? e.target.value : { ...dist, text: e.target.value };
+                                        handleUpdateBulkQuestion(idx, 'pengecoh', nextD);
+                                      }}
+                                      placeholder="Teks pengecoh..."
+                                      className="text-xs font-medium text-slate-700 outline-none w-36"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextD = q.pengecoh.filter((_: any, i: number) => i !== dIdx);
+                                        handleUpdateBulkQuestion(idx, 'pengecoh', nextD);
+                                      }}
+                                      className="text-rose-400 hover:text-rose-600"
+                                    >
+                                      <X size={13} />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Bottom Row: Kunci & Skor */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">
+                          Kunci Jawaban:
+                        </label>
+                        {qTipe === 'Menjodohkan' ? (
+                          <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
+                            Otomatis sesuai pasangan Premis & Respons di atas
+                          </div>
+                        ) : (
+                          <>
+                            <input
+                              type="text"
+                              value={q.kunci ?? ''}
+                              onChange={(e) =>
+                                handleUpdateBulkQuestion(
+                                  idx,
+                                  'kunci',
+                                  isChoiceTipe ? e.target.value.toUpperCase() : e.target.value
+                                )
+                              }
+                              placeholder={
+                                qTipe === 'PG'
+                                  ? 'Contoh: A'
+                                  : qTipe === 'PG Kompleks'
+                                    ? 'Contoh: A, C'
+                                    : qTipe === 'Isian'
+                                      ? 'Ketik jawaban singkat yang tepat'
+                                      : 'Panduan jawaban essay atau tanda -'
+                              }
+                              className={clsx(
+                                "w-full border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold focus:border-indigo-500 outline-none",
+                                isChoiceTipe && "uppercase"
+                              )}
+                            />
+                            {isChoiceTipe && (
+                              <span className="text-[11px] text-slate-400">
+                                {qTipe === 'PG Kompleks'
+                                  ? 'Klik beberapa huruf A–E di atas atau pisahkan dengan koma (contoh: A, C).'
+                                  : 'Klik tombol huruf A/B/C/D/E di atas untuk memilih kunci instan.'}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">
+                          Bobot Skor:
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={q.skor_maks || 10}
+                          onChange={(e) => handleUpdateBulkQuestion(idx, 'skor_maks', Number(e.target.value))}
+                          className="w-full border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold text-indigo-700 focus:border-indigo-500 outline-none"
+                        />
                       </div>
                     </div>
-                  )}
-
-                  {/* Bottom Row: Kunci & Skor */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">
-                        Kunci Jawaban:
-                      </label>
-                      <input
-                        type="text"
-                        value={q.kunci || ''}
-                        onChange={(e) => handleUpdateBulkQuestion(idx, 'kunci', e.target.value.toUpperCase())}
-                        placeholder="Contoh: A, B, atau teks jawaban"
-                        className="w-full border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold uppercase focus:border-indigo-500 outline-none"
-                      />
-                      <span className="text-[11px] text-slate-400">
-                        Klik tombol huruf A/B/C/D/E di atas untuk set kunci instan.
-                      </span>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">
-                        Bobot Skor:
-                      </label>
-                      <input
-                        type="number"
-                        value={q.skor_maks || 10}
-                        onChange={(e) => handleUpdateBulkQuestion(idx, 'skor_maks', Number(e.target.value))}
-                        className="w-full border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold text-indigo-700 focus:border-indigo-500 outline-none"
-                      />
-                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Sticky Footer */}
