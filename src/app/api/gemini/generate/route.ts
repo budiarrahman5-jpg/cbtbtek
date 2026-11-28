@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { normalizeBenarSalahKey } from '@/lib/soal-helper';
 
 function cleanMathNotation(text: string): string {
   if (!text || typeof text !== 'string') return text || '';
@@ -146,6 +147,16 @@ function normalizeSingleQuestion(item: any, fallbackTipe: string = 'PG') {
     if (splitIdx > 0) {
       normalized.pertanyaan = normalized.pertanyaan.substring(0, splitIdx).trim();
     }
+  }
+
+  if (targetTipe === 'Benar/Salah') {
+    normalized.tipe = 'Benar/Salah';
+    normalized.opsi_a = 'Benar';
+    normalized.opsi_b = 'Salah';
+    normalized.opsi_c = '';
+    normalized.opsi_d = '';
+    normalized.opsi_e = '';
+    normalized.kunci = normalizeBenarSalahKey(normalized.kunci) || 'BENAR';
   }
 
   return normalized;
@@ -377,7 +388,9 @@ export async function POST(req: Request) {
     // Deteksi tipe default jika kosong
     const lowerPrompt = (prompt || '').toLowerCase();
     if (!tipe || tipe === '') {
-      if (lowerPrompt.includes('pilihan ganda') || lowerPrompt.includes('pg') || lowerPrompt.includes('multiple choice')) {
+      if (lowerPrompt.includes('benar') && lowerPrompt.includes('salah')) {
+        tipe = 'Benar/Salah';
+      } else if (lowerPrompt.includes('pilihan ganda') || lowerPrompt.includes('pg') || lowerPrompt.includes('multiple choice')) {
         tipe = 'PG';
       } else if (lowerPrompt.includes('essay') || lowerPrompt.includes('esai') || lowerPrompt.includes('uraian')) {
         tipe = 'Essay';
@@ -408,7 +421,22 @@ ATURAN NOTASI MATEMATIKA, RUMUS & SIMBOL:
   * Gunakan indeks kimia subscript: H₂O, CO₂
 
 Format JSON yang diharapkan:
-{
+${tipe === 'Benar/Salah' ? `{
+  "soal": [
+    {
+      "nomor": 1,
+      "tipe": "Benar/Salah",
+      "pertanyaan": "Pernyataan faktual/analitis yang jelas untuk dinilai Benar atau Salah",
+      "opsi_a": "Benar",
+      "opsi_b": "Salah",
+      "opsi_c": "",
+      "opsi_d": "",
+      "opsi_e": "",
+      "kunci": "BENAR atau SALAH (variasikan secara proporsional antara BENAR dan SALAH)",
+      "skor_maks": 10
+    }
+  ]
+}` : `{
   "soal": [
     {
       "nomor": 1,
@@ -423,7 +451,7 @@ Format JSON yang diharapkan:
       "skor_maks": 10
     }
   ]
-}`;
+}`}`;
       fullPrompt = `Tipe Soal: ${tipe}\nJumlah yang WAJIB dibuat: ${count} butir soal\nInstruksi Materi: ${prompt}`;
     } else {
       // MODE SINGLE (1 Butir Soal)
@@ -451,6 +479,15 @@ Format JSON yang diharapkan:
   "opsi_d": "Teks pilihan jawaban D",
   "opsi_e": "Teks pilihan jawaban E (boleh dikosongkan jika 4 opsi)",
   "kunci": "Kunci jawaban huruf kapital yang benar (contoh: 'A' atau 'B' untuk PG, atau 'A,C' untuk PG Kompleks)"
+}`;
+      } else if (tipe === 'Benar/Salah') {
+        systemInstruction += `
+Format JSON yang diharapkan:
+{
+  "pertanyaan": "Teks pernyataan lengkap yang akan dinilai Benar atau Salah oleh siswa",
+  "opsi_a": "Benar",
+  "opsi_b": "Salah",
+  "kunci": "BENAR atau SALAH"
 }`;
       } else if (tipe === 'Menjodohkan') {
         systemInstruction += `

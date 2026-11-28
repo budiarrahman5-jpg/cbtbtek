@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
 
 export async function POST(req: Request) {
   try {
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
       .eq('paket_id', paket_id);
 
     if (errSoal) throw errSoal;
-    const soalList = soalRel?.map((s: any) => s.soal) || [];
+    const soalList = normalizeSoalList(soalRel?.map((s: any) => s.soal) || []);
 
     const essaySoalList = soalList.filter((s: any) => s.tipe === 'Essay' || s.tipe === 'Isian');
     if (essaySoalList.length === 0) {
@@ -242,7 +243,9 @@ PENTING: Output Anda HARUS HANYA SATU ANGKA BULAT (contoh: 8) tanpa penjelasan a
         const jwb = jawaban[soal.id];
         if (!jwb) return;
 
-        if (soal.tipe === 'PG') {
+        if (soal.tipe === 'Benar/Salah') {
+          if (isBenarSalahJawabBenar(soal, jwb)) totalSkorBenar += bobot;
+        } else if (soal.tipe === 'PG') {
           if (String(jwb).trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) totalSkorBenar += bobot;
         } else if (soal.tipe === 'PG Kompleks') {
           const kunciArr = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { insertSoalRows } from '@/lib/soal-helper';
 
 function generateRandomString(length: number) {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -76,6 +77,14 @@ export async function POST() {
         skor_maks: 20
       },
       {
+        tipe: 'Benar/Salah',
+        pertanyaan: 'Matahari terbit dari sebelah timur dan tenggelam di sebelah barat.',
+        opsi_a: '<p>Benar</p>',
+        opsi_b: '<p>Salah</p>',
+        kunci: 'BENAR',
+        skor_maks: 15
+      },
+      {
         tipe: 'Isian',
         pertanyaan: 'Siapakah presiden pertama Republik Indonesia?',
         kunci: 'Soekarno',
@@ -98,7 +107,7 @@ export async function POST() {
       }
     ];
 
-    const { data: insertedSoal, error: soalError } = await supabase.from('soal').insert(soalData).select();
+    const { data: insertedSoal, error: soalError } = await insertSoalRows(soalData);
     if (soalError) throw new Error(`Gagal membuat soal: ${soalError.message}`);
 
     if (insertedSoal) {

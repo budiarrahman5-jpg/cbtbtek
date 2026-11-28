@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { PlusCircle, Save, Image as ImageIcon, Link2, Trash2, Plus, Edit } from 'lucide-react';
+import { normalizeSoalItem, normalizeBenarSalahKey, updateSoalRow } from '@/lib/soal-helper';
+import { PlusCircle, Save, Image as ImageIcon, Link2, Trash2, Plus, Edit, CheckCircle2, XCircle } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useRouter, useParams } from 'next/navigation';
 import 'react-quill-new/dist/quill.snow.css';
@@ -62,8 +63,9 @@ export default function EditSoalPage() {
   }, [params.id]);
 
   const fetchSoalData = async (id: string) => {
-    const { data } = await supabase.from('soal').select('*').eq('id', id).single();
-    if (data) {
+    const { data: rawData } = await supabase.from('soal').select('*').eq('id', id).single();
+    if (rawData) {
+      const data = normalizeSoalItem(rawData);
       const { data: relData } = await supabase.from('paket_soal').select('paket_id').eq('soal_id', id).limit(1);
       if (relData && relData.length > 0) {
         setSelectedPaket(relData[0].paket_id);
@@ -80,6 +82,8 @@ export default function EditSoalPage() {
         };
         setOpsi({ A: wrapHTML(data.opsi_a), B: wrapHTML(data.opsi_b), C: wrapHTML(data.opsi_c), D: wrapHTML(data.opsi_d), E: wrapHTML(data.opsi_e) });
         setKunci(data.kunci);
+      } else if (data.tipe === 'Benar/Salah') {
+        setKunci(normalizeBenarSalahKey(data.kunci) || 'BENAR');
       } else if (data.tipe === 'Essay' || data.tipe === 'Isian') {
         setKunci(data.kunci);
       } else if (data.tipe === 'Menjodohkan') {
@@ -205,7 +209,24 @@ export default function EditSoalPage() {
       payload.opsi_d = opsi.D;
       payload.opsi_e = opsi.E;
       payload.kunci = kunci;
+    } else if (tipe === 'Benar/Salah') {
+      const bsKey = normalizeBenarSalahKey(kunci);
+      if (!bsKey) {
+        alert('Pilih Kunci Jawaban Benar atau Salah terlebih dahulu!');
+        return;
+      }
+      payload.opsi_a = '<p>Benar</p>';
+      payload.opsi_b = '<p>Salah</p>';
+      payload.opsi_c = null;
+      payload.opsi_d = null;
+      payload.opsi_e = null;
+      payload.kunci = bsKey;
     } else if (tipe === 'Isian' || tipe === 'Essay') {
+      payload.opsi_a = null;
+      payload.opsi_b = null;
+      payload.opsi_c = null;
+      payload.opsi_d = null;
+      payload.opsi_e = null;
       payload.kunci = kunci;
     } else if (tipe === 'Menjodohkan') {
       // Validasi
@@ -223,10 +244,13 @@ export default function EditSoalPage() {
 
       payload.opsi_a = JSON.stringify(premisList);
       payload.opsi_b = JSON.stringify(responsList);
+      payload.opsi_c = null;
+      payload.opsi_d = null;
+      payload.opsi_e = null;
       payload.kunci = JSON.stringify(kunciMap);
     }
 
-    const { error } = await supabase.from('soal').update(payload).eq('id', params.id);
+    const { error } = await updateSoalRow(params.id as string, payload);
     
     if (error) {
       alert('Gagal memperbarui soal: ' + error.message);
@@ -263,11 +287,19 @@ export default function EditSoalPage() {
         <div>
           <label className="block font-bold text-sm mb-2 text-slate-700">Tipe Soal <span className="text-rose-500">*</span></label>
           <select 
-            value={tipe} onChange={e=>setTipe(e.target.value)} 
+            value={tipe}
+            onChange={e => {
+              const nextTipe = e.target.value;
+              setTipe(nextTipe);
+              if (nextTipe === 'Benar/Salah' && !normalizeBenarSalahKey(kunci)) {
+                setKunci('BENAR');
+              }
+            }}
             className="w-full border-2 p-3 rounded-lg bg-slate-50 focus:ring-indigo-500 focus:border-indigo-500 font-bold outline-none"
           >
             <option value="PG">Pilihan Ganda (PG)</option>
             <option value="PG Kompleks">PG Kompleks (Banyak Jawaban)</option>
+            <option value="Benar/Salah">Benar / Salah</option>
             <option value="Menjodohkan">Menjodohkan (Tarik Garis)</option>
             <option value="Isian">Isian Singkat</option>
             <option value="Essay">Essay / Uraian</option>
@@ -321,6 +353,42 @@ export default function EditSoalPage() {
                 formats={formats}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pilihan Kunci Khusus Benar / Salah */}
+      {tipe === 'Benar/Salah' && (
+        <div className="bg-teal-50/60 p-5 rounded-xl border border-teal-200 space-y-4">
+          <p className="text-sm text-teal-900 font-black flex items-center gap-2">
+            <CheckCircle2 size={18} className="text-teal-600" /> PILIH KUNCI JAWABAN (BENAR / SALAH)
+          </p>
+          <p className="text-xs text-slate-600">
+            Siswa akan memilih tombol <b>Benar</b> atau <b>Salah</b> untuk pernyataan soal di atas. Pilih jawaban yang tepat sebagai kunci:
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => setKunci('BENAR')}
+              className={`p-4 rounded-xl border-2 font-black text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer ${
+                normalizeBenarSalahKey(kunci) === 'BENAR'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg shadow-emerald-600/25 scale-[1.01]'
+                  : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+              }`}
+            >
+              <CheckCircle2 size={22} /> BENAR
+            </button>
+            <button
+              type="button"
+              onClick={() => setKunci('SALAH')}
+              className={`p-4 rounded-xl border-2 font-black text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer ${
+                normalizeBenarSalahKey(kunci) === 'SALAH'
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-lg shadow-rose-600/25 scale-[1.01]'
+                  : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+              }`}
+            >
+              <XCircle size={22} /> SALAH
+            </button>
           </div>
         </div>
       )}
@@ -406,7 +474,7 @@ export default function EditSoalPage() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t">
         <div>
-          {tipe !== 'Menjodohkan' && (
+          {tipe !== 'Menjodohkan' && tipe !== 'Benar/Salah' && (
             <>
               <label className="block font-bold text-sm mb-2 text-slate-700">Kunci Jawaban <span className="text-rose-500">*</span></label>
               <input 
@@ -416,6 +484,16 @@ export default function EditSoalPage() {
                 placeholder="Contoh: A, B, atau Teks Isian" 
               />
             </>
+          )}
+          {tipe === 'Benar/Salah' && (
+            <div className={`p-4 rounded-lg border text-sm font-extrabold flex items-center gap-2 ${
+              normalizeBenarSalahKey(kunci) === 'SALAH'
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}>
+              {normalizeBenarSalahKey(kunci) === 'SALAH' ? <XCircle size={18} /> : <CheckCircle2 size={18} />}
+              Kunci Jawaban Terpilih: {normalizeBenarSalahKey(kunci) || 'BENAR'}
+            </div>
           )}
           {tipe === 'Menjodohkan' && (
              <div className="bg-emerald-50 text-emerald-700 p-4 rounded-lg border border-emerald-200 text-sm font-bold">

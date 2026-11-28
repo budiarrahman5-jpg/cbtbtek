@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { Package, Plus, Save, Trash2, Eye, X, CheckCircle2, Edit2 } from 'lucide-react';
+import { normalizeSoalList, normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { Package, Plus, Save, Trash2, Eye, X, XCircle, CheckCircle2, Edit2 } from 'lucide-react';
 
 export default function KelolaPaketPage() {
   const [paket, setPaket] = useState<any[]>([]);
@@ -125,7 +126,7 @@ export default function KelolaPaketPage() {
     setPreviewPaket(p);
     setIsPreviewLoading(true);
     const { data } = await supabase.from('paket_soal').select('soal(*)').eq('paket_id', p.id).order('created_at', { ascending: true });
-    setPreviewSoal(data ? data.map((r: any) => r.soal).filter(Boolean) : []);
+    setPreviewSoal(data ? normalizeSoalList(data.map((r: any) => r.soal)) : []);
     setIsPreviewLoading(false);
   };
 
@@ -332,6 +333,33 @@ export default function KelolaPaketPage() {
                               <div className="flex-1 overflow-hidden">
                                 <div dangerouslySetInnerHTML={{ __html: text }} className={`prose prose-sm max-w-none ${isKey ? 'text-emerald-900 font-medium' : 'text-slate-700'}`} />
                               </div>
+                              {isKey && <CheckCircle2 className="text-emerald-500 shrink-0" size={20} />}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Render Opsi untuk Benar / Salah */}
+                    {soal.tipe === 'Benar/Salah' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 ml-2">
+                        {(['BENAR', 'SALAH'] as const).map(val => {
+                          const isKey = normalizeBenarSalahKey(soal.kunci) === val;
+                          return (
+                            <div
+                              key={val}
+                              className={`flex items-center justify-between p-3.5 rounded-xl border-2 font-bold ${
+                                isKey
+                                  ? val === 'BENAR'
+                                    ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                                    : 'bg-rose-50 border-rose-500 text-rose-900'
+                                  : 'bg-slate-50 border-slate-100 text-slate-600'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                {val === 'BENAR' ? <CheckCircle2 size={18} className={isKey ? 'text-emerald-600' : 'text-slate-400'} /> : <XCircle size={18} className={isKey ? 'text-rose-600' : 'text-slate-400'} />}
+                                {val === 'BENAR' ? 'Benar' : 'Salah'}
+                              </span>
                               {isKey && <CheckCircle2 className="text-emerald-500 shrink-0" size={20} />}
                             </div>
                           );

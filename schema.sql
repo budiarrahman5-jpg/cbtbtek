@@ -64,7 +64,7 @@ ALTER TABLE public.users ADD COLUMN IF NOT EXISTS paket_aktif_id UUID REFERENCES
 -- ==============================================================================
 CREATE TABLE IF NOT EXISTS public.soal (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    tipe TEXT NOT NULL CHECK (tipe IN ('PG', 'PG Kompleks', 'Isian', 'Essay', 'Menjodohkan')),
+    tipe TEXT NOT NULL CHECK (tipe IN ('PG', 'PG Kompleks', 'Benar/Salah', 'Isian', 'Essay', 'Menjodohkan')),
     pertanyaan TEXT NOT NULL,
     opsi_a TEXT,
     opsi_b TEXT,
@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS public.soal (
     gambar_url TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- Penyesuaian constraint tipe soal agar database lama mendukung 'Benar/Salah':
+ALTER TABLE public.soal DROP CONSTRAINT IF EXISTS soal_tipe_check;
+ALTER TABLE public.soal ADD CONSTRAINT soal_tipe_check CHECK (tipe IN ('PG', 'PG Kompleks', 'Benar/Salah', 'Isian', 'Essay', 'Menjodohkan'));
 
 -- ==============================================================================
 -- 5. TABEL PAKET_SOAL (Relasi Many-to-Many Paket <-> Soal)

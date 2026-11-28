@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
+import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
 import { MonitorPlay, Search, RefreshCw, PowerOff, CheckCircle2, Clock, XCircle, Trash2, MessageSquare, Megaphone, Send, X, AlertTriangle, StopCircle, Plus, Minus, Timer, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -219,7 +220,7 @@ export default function PantauSiswaPage() {
 
       if (errSoal) throw errSoal;
 
-      const soalList = (pSoalData || []).map((r: any) => r.soal).filter(Boolean);
+      const soalList = normalizeSoalList((pSoalData || []).map((r: any) => r.soal));
       const jawaban = s.jawaban_sementara || {};
 
       // 2. Kalkulasi Skor Siswa secara presisi
@@ -238,8 +239,12 @@ export default function PantauSiswaPage() {
         const jwbSiswa = jawaban[soal.id];
         if (jwbSiswa === undefined || jwbSiswa === null || jwbSiswa === '') return;
 
-        if (soal.tipe === 'PG') {
-          if (typeof jwbSiswa === 'string' && jwbSiswa.toUpperCase() === soal.kunci?.toUpperCase()) {
+        if (soal.tipe === 'Benar/Salah') {
+          if (isBenarSalahJawabBenar(soal, jwbSiswa)) {
+            totalSkorBenar += bobot;
+          }
+        } else if (soal.tipe === 'PG') {
+          if (typeof jwbSiswa === 'string' && jwbSiswa.trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) {
             totalSkorBenar += bobot;
           }
         } else if (soal.tipe === 'PG Kompleks') {

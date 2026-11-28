@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { normalizeBenarSalahKey } from '@/lib/soal-helper';
 
 // Helper membersihkan notasi matematika LaTeX ke teks Unicode yang rapi
 function cleanMathNotation(text: string): string {
@@ -215,7 +216,7 @@ export async function POST(req: Request) {
 Tugas Anda:
 1. Pindai dan ekstrak SEMUA butir soal yang tampak pada gambar naskah atau lembaran buku ini.
 2. Untuk setiap butir soal:
-   - "tipe": Tentukan tipe soal ('PG', 'Essay', atau 'Isian'). Default 'PG' jika memiliki opsi pilihan A/B/C/D.
+   - "tipe": Tentukan tipe soal ('PG', 'Benar/Salah', 'Essay', atau 'Isian'). Gunakan 'Benar/Salah' jika soal berupa pernyataan Benar/Salah (B/S), atau 'PG' jika memiliki opsi pilihan A/B/C/D.
    - "pertanyaan": Teks lengkap butir pertanyaan. Hilangkan nomor urut soal di awal (misal: "1. Tentukan..." -> "Tentukan..."). Jika ada teks stimulus/bacaan pendek sebelum pertanyaan, sertakan dalam pertanyaan. Tulis rumus atau simbol matematika dalam bentuk bersih (misal: 2³, bukan $2^3$, dan × bukan \\times).
    - "opsi_a": Teks opsi pilihan A (hilangkan huruf "A." atau "a."). Kosongkan jika Essay/Isian.
    - "opsi_b": Teks opsi pilihan B (hilangkan huruf "B." atau "b."). Kosongkan jika Essay/Isian.
@@ -282,7 +283,9 @@ Tugas Anda:
       const opsi_e = cleanMathNotation(q.opsi_e || q.opsiE || q.e || q.E || '');
 
       let kunci = (q.kunci || q.jawaban || q.kunci_jawaban || 'A').toString().trim().toUpperCase();
-      if (t === 'PG' && !['A', 'B', 'C', 'D', 'E'].includes(kunci)) {
+      if (t === 'Benar/Salah') {
+        kunci = normalizeBenarSalahKey(kunci) || 'BENAR';
+      } else if (t === 'PG' && !['A', 'B', 'C', 'D', 'E'].includes(kunci)) {
         // Jika kunci berbentuk kata atau panjang, ambil huruf pertama jika A-E
         const m = kunci.match(/^[A-E]/);
         kunci = m ? m[0] : 'A';
@@ -292,8 +295,8 @@ Tugas Anda:
         tempId: Math.random().toString(36).substring(7),
         tipe: t,
         pertanyaan,
-        opsi_a,
-        opsi_b,
+        opsi_a: t === 'Benar/Salah' ? 'Benar' : opsi_a,
+        opsi_b: t === 'Benar/Salah' ? 'Salah' : opsi_b,
         opsi_c,
         opsi_d,
         opsi_e,

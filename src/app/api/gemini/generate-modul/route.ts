@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { normalizeBenarSalahKey } from '@/lib/soal-helper';
 
 // Helper membersihkan notasi matematika LaTeX ke teks Unicode yang rapi
 function cleanMathNotation(text: string): string {
@@ -247,7 +248,8 @@ export async function POST(req: Request) {
 
     // Susun System Prompt
     let deskripsiTipe = 'Pilihan Ganda (PG) dengan opsi A, B, C, D, E dan 1 kunci jawaban yang benar';
-    if (tipe === 'Essay') deskripsiTipe = 'Esai / Uraian pemahaman konsep mendalam';
+    if (tipe === 'Benar/Salah') deskripsiTipe = 'Pernyataan Benar / Salah dengan opsi_a="Benar", opsi_b="Salah", dan kunci diisi "BENAR" atau "SALAH" secara proporsional';
+    else if (tipe === 'Essay') deskripsiTipe = 'Esai / Uraian pemahaman konsep mendalam';
     else if (tipe === 'Isian') deskripsiTipe = 'Isian singkat dengan jawaban pasti dan ringkas';
     else if (tipe === 'Campuran') deskripsiTipe = 'Campuran antara Pilihan Ganda (80%) dan Esai (20%)';
     else if (tipe === 'HOTS') deskripsiTipe = 'Pilihan Ganda bertipe HOTS (Higher Order Thinking Skills) dengan stimulus kasus/data/grafik dan analisis tingkat tinggi';
@@ -340,20 +342,23 @@ ${textContent ? `\n--- ISI MATERI / RPP ---\n${textContent.slice(0, 20000)}` : '
     const cleanedQuestions = rawList.map((q, idx) => {
       let t = q.tipe || (q.opsi_a ? 'PG' : 'Essay');
       if (tipe === 'PG' || tipe === 'HOTS') t = 'PG';
+      else if (tipe === 'Benar/Salah') t = 'Benar/Salah';
       else if (tipe === 'Essay') t = 'Essay';
       else if (tipe === 'Isian') t = 'Isian';
 
       let pertanyaan = cleanMathNotation(q.pertanyaan || q.question || q.soal || '');
       pertanyaan = pertanyaan.replace(/^[\d\s\.\-\)\/]+/, '').trim();
 
-      const opsi_a = cleanMathNotation(q.opsi_a || q.opsiA || q.a || q.A || '');
-      const opsi_b = cleanMathNotation(q.opsi_b || q.opsiB || q.b || q.B || '');
-      const opsi_c = cleanMathNotation(q.opsi_c || q.opsiC || q.c || q.C || '');
-      const opsi_d = cleanMathNotation(q.opsi_d || q.opsiD || q.d || q.D || '');
-      const opsi_e = cleanMathNotation(q.opsi_e || q.opsiE || q.e || q.E || '');
+      const opsi_a = t === 'Benar/Salah' ? 'Benar' : cleanMathNotation(q.opsi_a || q.opsiA || q.a || q.A || '');
+      const opsi_b = t === 'Benar/Salah' ? 'Salah' : cleanMathNotation(q.opsi_b || q.opsiB || q.b || q.B || '');
+      const opsi_c = t === 'Benar/Salah' ? '' : cleanMathNotation(q.opsi_c || q.opsiC || q.c || q.C || '');
+      const opsi_d = t === 'Benar/Salah' ? '' : cleanMathNotation(q.opsi_d || q.opsiD || q.d || q.D || '');
+      const opsi_e = t === 'Benar/Salah' ? '' : cleanMathNotation(q.opsi_e || q.opsiE || q.e || q.E || '');
 
       let kunci = (q.kunci || q.jawaban || q.kunci_jawaban || 'A').toString().trim().toUpperCase();
-      if (t === 'PG' && !['A', 'B', 'C', 'D', 'E'].includes(kunci)) {
+      if (t === 'Benar/Salah') {
+        kunci = normalizeBenarSalahKey(kunci) || 'BENAR';
+      } else if (t === 'PG' && !['A', 'B', 'C', 'D', 'E'].includes(kunci)) {
         const m = kunci.match(/^[A-E]/);
         kunci = m ? m[0] : 'A';
       }

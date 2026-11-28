@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
+import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
 import { Trophy, Download, Search, Calculator, Sparkles, CheckSquare, Trash2, RefreshCw, Printer, FileText, X, Image as ImageIcon, Upload, CheckCircle2, Clock, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -695,7 +696,7 @@ export default function HasilUjianPage() {
         .eq('paket_id', selectedPaket);
         
       if (errSoal) throw errSoal;
-      const soalList = soalData.map((s: any) => s.soal);
+      const soalList = normalizeSoalList(soalData.map((s: any) => s.soal));
 
       for (const h of filteredHasil) {
         let totalSkorBenar = 0;
@@ -714,8 +715,11 @@ export default function HasilUjianPage() {
           const jwbSiswa = jawaban[soal.id];
           if (!jwbSiswa) return;
           
-          if (soal.tipe === 'PG') {
-            if (jwbSiswa === soal.kunci?.toUpperCase()) totalSkorBenar += bobot;
+          if (soal.tipe === 'Benar/Salah') {
+            if (isBenarSalahJawabBenar(soal, jwbSiswa)) totalSkorBenar += bobot;
+          }
+          else if (soal.tipe === 'PG') {
+            if (String(jwbSiswa).trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) totalSkorBenar += bobot;
           } 
           else if (soal.tipe === 'PG Kompleks') {
             const kunciArr = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());
@@ -782,7 +786,7 @@ export default function HasilUjianPage() {
         .eq('paket_id', hasilRow.paket_id);
         
     if (soalData) {
-       const sList = soalData.map((s: any) => s.soal);
+       const sList = normalizeSoalList(soalData.map((s: any) => s.soal));
        sList.forEach((s: any) => {
          const bobot = s.skor_maks || 10;
          if (detailJawaban[`koreksi_${s.id}`] !== undefined) {
@@ -791,8 +795,10 @@ export default function HasilUjianPage() {
            const jwb = detailJawaban[s.id];
            if (!jwb) {
              initialSkor[s.id] = 0;
+           } else if (s.tipe === 'Benar/Salah') {
+             initialSkor[s.id] = isBenarSalahJawabBenar(s, jwb) ? bobot : 0;
            } else if (s.tipe === 'PG') {
-             initialSkor[s.id] = jwb === s.kunci?.toUpperCase() ? bobot : 0;
+             initialSkor[s.id] = String(jwb).trim().toUpperCase() === (s.kunci || '').trim().toUpperCase() ? bobot : 0;
            } else if (s.tipe === 'PG Kompleks') {
              const kunciArr = (s.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());
              let benar = 0;
@@ -852,8 +858,11 @@ export default function HasilUjianPage() {
         const jwbSiswa = jawaban[soal.id];
         if (!jwbSiswa) return;
         
-        if (soal.tipe === 'PG') {
-          if (jwbSiswa === soal.kunci?.toUpperCase()) totalSkorBenar += bobot;
+        if (soal.tipe === 'Benar/Salah') {
+          if (isBenarSalahJawabBenar(soal, jwbSiswa)) totalSkorBenar += bobot;
+        }
+        else if (soal.tipe === 'PG') {
+          if (String(jwbSiswa).trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) totalSkorBenar += bobot;
         } 
         else if (soal.tipe === 'PG Kompleks') {
           const kunciArr = (soal.kunci || '').split(',').map((k: string) => k.trim().toUpperCase());

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
+import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
 import { PieChart, Search, Printer, FileSpreadsheet, Check, X, Download, ArrowUpDown, Users, CheckCircle2, Clock } from 'lucide-react';
 import clsx from 'clsx';
 import * as XLSX from 'xlsx';
@@ -57,8 +58,12 @@ export default function AnalisisSoalPage() {
 
     if (!jwb) return 0;
 
+    if (soal.tipe === 'Benar/Salah') {
+      return isBenarSalahJawabBenar(soal, jwb) ? bobot : 0;
+    }
+
     if (soal.tipe === 'PG') {
-      return (typeof jwb === 'string' && jwb.toUpperCase() === soal.kunci?.toUpperCase()) ? bobot : 0;
+      return (typeof jwb === 'string' && jwb.trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) ? bobot : 0;
     }
 
     if (soal.tipe === 'PG Kompleks') {
@@ -107,7 +112,7 @@ export default function AnalisisSoalPage() {
       .select('soal(*)')
       .eq('paket_id', selectedPaket);
 
-    let rawSoal = relData ? relData.map((r: any) => r.soal) : [];
+    let rawSoal = relData ? normalizeSoalList(relData.map((r: any) => r.soal)) : [];
     rawSoal = filterDemoData(rawSoal, 'soal') || [];
     setSoalList(rawSoal);
 

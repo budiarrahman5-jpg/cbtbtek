@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { PlusCircle, Save, Image as ImageIcon, Link2, Trash2, Plus, Download, Upload, FileSpreadsheet, Sparkles, X, Camera, FileText, BookOpen, AlertCircle, RefreshCw, CheckCircle2, Layers, Sliders, Check } from 'lucide-react';
+import { normalizeBenarSalahKey, insertSoalRows } from '@/lib/soal-helper';
+import { PlusCircle, Save, Image as ImageIcon, Link2, Trash2, Plus, Download, Upload, FileSpreadsheet, Sparkles, X, XCircle, Camera, FileText, BookOpen, AlertCircle, RefreshCw, CheckCircle2, Layers, Sliders, Check } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import * as XLSX from 'xlsx';
 import clsx from 'clsx';
@@ -61,7 +62,7 @@ export default function TambahSoalPage() {
   // States untuk Scan Foto Soal (Gemini Vision)
   const [scanImageBase64, setScanImageBase64] = useState<string>('');
   const [scanImageFileName, setScanImageFileName] = useState<string>('');
-  const [scanTargetTipe, setScanTargetTipe] = useState<'auto' | 'PG' | 'Essay' | 'Isian'>('auto');
+  const [scanTargetTipe, setScanTargetTipe] = useState<'auto' | 'PG' | 'Benar/Salah' | 'Essay' | 'Isian'>('auto');
   const [isScanningSoal, setIsScanningSoal] = useState(false);
   const [scanError, setScanError] = useState('');
 
@@ -137,6 +138,18 @@ export default function TambahSoalPage() {
       },
       {
         No: 4,
+        Tipe: 'Benar/Salah',
+        Pertanyaan: 'Matahari terbit dari sebelah timur dan tenggelam di sebelah barat.',
+        Opsi_A: 'Benar',
+        Opsi_B: 'Salah',
+        Opsi_C: '',
+        Opsi_D: '',
+        Opsi_E: '',
+        Kunci: 'Benar',
+        Skor: 10
+      },
+      {
+        No: 5,
         Tipe: 'Isian',
         Pertanyaan: 'Siapakah presiden pertama Republik Indonesia?',
         Opsi_A: '',
@@ -148,7 +161,7 @@ export default function TambahSoalPage() {
         Skor: 15
       },
       {
-        No: 5,
+        No: 6,
         Tipe: 'Essay',
         Pertanyaan: 'Jelaskan secara singkat proses terjadinya fotosintesis pada tumbuhan hijau!',
         Opsi_A: '',
@@ -160,7 +173,7 @@ export default function TambahSoalPage() {
         Skor: 20
       },
       {
-        No: 6,
+        No: 7,
         Tipe: 'Menjodohkan',
         Pertanyaan: 'Pasangkan nama negara berikut dengan ibu kotanya yang tepat!',
         Opsi_A: 'Indonesia = Jakarta',
@@ -175,10 +188,10 @@ export default function TambahSoalPage() {
 
     const petunjukRows = [
       { Kolom: 'No', Keterangan: 'Nomor urut soal (opsional, untuk memudahkan penomoran di Excel).' },
-      { Kolom: 'Tipe', Keterangan: 'Isi salah satu: PG, PG Kompleks, Isian, Essay (atau Uraian), atau Menjodohkan.' },
-      { Kolom: 'Pertanyaan', Keterangan: 'Wajib diisi teks pokok soal / pertanyaan lengkap.' },
-      { Kolom: 'Opsi_A s.d. Opsi_E', Keterangan: 'Wajib diisi minimal Opsi_A dan Opsi_B untuk tipe PG dan PG Kompleks (Opsi_E opsional jika hanya 4 pilihan). Untuk Menjodohkan, tulis pasangan dengan tanda "=" (contoh: Indonesia = Jakarta), dan tulis teks tanpa "=" jika ingin dijadikan pengecoh.' },
-      { Kolom: 'Kunci', Keterangan: 'PG: satu huruf (A/B/C/D/E). PG Kompleks: huruf dipisahkan koma (contoh: A, C). Isian: teks/angka jawaban tepat. Essay: panduan jawaban atau tanda "-". Menjodohkan: otomatis dari pasangan "=".' },
+      { Kolom: 'Tipe', Keterangan: 'Isi salah satu: PG, PG Kompleks, Benar/Salah, Isian, Essay (atau Uraian), atau Menjodohkan.' },
+      { Kolom: 'Pertanyaan', Keterangan: 'Wajib diisi teks pokok soal / pernyataan lengkap.' },
+      { Kolom: 'Opsi_A s.d. Opsi_E', Keterangan: 'Wajib diisi minimal Opsi_A dan Opsi_B untuk tipe PG dan PG Kompleks (Opsi_E opsional jika hanya 4 pilihan). Untuk Benar/Salah, boleh dikosongkan (otomatis Benar & Salah) atau diisi Benar pada Opsi_A dan Salah pada Opsi_B. Untuk Menjodohkan, tulis pasangan dengan tanda "=" (contoh: Indonesia = Jakarta), dan tulis teks tanpa "=" jika ingin dijadikan pengecoh.' },
+      { Kolom: 'Kunci', Keterangan: 'PG: satu huruf (A/B/C/D/E). PG Kompleks: huruf dipisahkan koma (contoh: A, C). Benar/Salah: tulis Benar atau Salah (atau B / S). Isian: teks/angka jawaban tepat. Essay: panduan jawaban atau tanda "-". Menjodohkan: otomatis dari pasangan "=".' },
       { Kolom: 'Skor', Keterangan: 'Bobot nilai maksimal per butir soal (angka bulat, default 10).' },
       { Kolom: 'Catatan Penting', Keterangan: 'Hapus baris contoh pada sheet Template_Soal sebelum mengisi soal Anda, lalu klik tombol Upload Excel di halaman Tambah Soal untuk memeriksa preview sebelum disimpan.' }
     ];
@@ -238,7 +251,7 @@ export default function TambahSoalPage() {
       s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
     const looksLikeTipe = (s: string) =>
-      /^(pg|pilihan\s*ganda|pg\s*kompleks|pilihan\s*ganda\s*kompleks|pgk|mcma|isian|isian\s*singkat|essay|esai|uraian|menjodohkan|jodohkan)$/i.test(
+      /^(pg|pilihan\s*ganda|pg\s*kompleks|pilihan\s*ganda\s*kompleks|pgk|mcma|benar\s*[\/\-]?\s*salah|b\/s|bs|true\s*[\/\-]?\s*false|t\/f|tf|isian|isian\s*singkat|essay|esai|uraian|menjodohkan|jodohkan)$/i.test(
         s.trim()
       );
 
@@ -452,9 +465,18 @@ export default function TambahSoalPage() {
 
         // Normalisasi Tipe Soal
         const tLower = rawTipe.toLowerCase().trim();
-        let finalTipe: 'PG' | 'PG Kompleks' | 'Isian' | 'Essay' | 'Menjodohkan' = 'PG';
+        let finalTipe: 'PG' | 'PG Kompleks' | 'Benar/Salah' | 'Isian' | 'Essay' | 'Menjodohkan' = 'PG';
 
-        if (tLower.includes('kompleks') || tLower === 'pgk' || tLower === 'mcma' || tLower.includes('banyak')) {
+        if (
+          (tLower.includes('benar') && tLower.includes('salah')) ||
+          tLower === 'b/s' ||
+          tLower === 'bs' ||
+          (tLower.includes('true') && tLower.includes('false')) ||
+          tLower === 't/f' ||
+          tLower === 'tf'
+        ) {
+          finalTipe = 'Benar/Salah';
+        } else if (tLower.includes('kompleks') || tLower === 'pgk' || tLower === 'mcma' || tLower.includes('banyak')) {
           finalTipe = 'PG Kompleks';
         } else if (tLower.includes('jodoh') || tLower.includes('match') || tLower.includes('pasangan') || tLower.includes('tarik')) {
           finalTipe = 'Menjodohkan';
@@ -467,7 +489,17 @@ export default function TambahSoalPage() {
         } else {
           // Inferensi otomatis jika sel Tipe dikosongkan
           const hasAnyOption = !!(rawA || rawB || rawC || rawD || rawE);
-          if (hasAnyOption) {
+          const isBSOptions =
+            /^(benar|true)$/i.test(rawA.trim()) &&
+            /^(salah|false)$/i.test(rawB.trim()) &&
+            !rawC &&
+            !rawD &&
+            !rawE;
+          if (isBSOptions && /^(benar|salah|b|s|true|false|t|f)$/i.test(rawKunci.trim())) {
+            finalTipe = 'Benar/Salah';
+          } else if (!hasAnyOption && /^(benar|salah|true|false)$/i.test(rawKunci.trim())) {
+            finalTipe = 'Benar/Salah';
+          } else if (hasAnyOption) {
             const pairLikeCount = [rawA, rawB, rawC, rawD, rawE].filter(x => /(=|->|=>|➔|\|)/.test(x)).length;
             if (pairLikeCount >= 2 && (!rawKunci || /otomatis/i.test(rawKunci))) {
               finalTipe = 'Menjodohkan';
@@ -486,6 +518,28 @@ export default function TambahSoalPage() {
         // Parsing Skor Maksimal
         const cleanedSkorNum = parseFloat(rawSkor.replace(',', '.').replace(/[^0-9.]/g, ''));
         const finalSkor = !isNaN(cleanedSkorNum) && cleanedSkorNum > 0 ? Math.round(cleanedSkorNum) : 10;
+
+        // Bangun objek soal khusus Benar / Salah
+        if (finalTipe === 'Benar/Salah') {
+          let bsKey = normalizeBenarSalahKey(rawKunci);
+          // Jika guru menulis huruf 'A' pada saat Opsi_A = Benar
+          if (!bsKey && /^a[\.\)]?$/i.test(rawKunci.trim()) && (!rawA || /benar|true/i.test(rawA))) {
+            bsKey = 'BENAR';
+          }
+          parsedQuestions.push({
+            tempId: Math.random().toString(36).substring(2, 9),
+            tipe: 'Benar/Salah',
+            pertanyaan: rawPertanyaan,
+            opsi_a: 'Benar',
+            opsi_b: 'Salah',
+            opsi_c: '',
+            opsi_d: '',
+            opsi_e: '',
+            kunci: bsKey,
+            skor_maks: finalSkor
+          });
+          continue;
+        }
 
         // Bangun objek soal per tipe
         if (finalTipe === 'Menjodohkan') {
@@ -802,6 +856,15 @@ export default function TambahSoalPage() {
       payload.opsi_d = opsi.D;
       payload.opsi_e = opsi.E;
       payload.kunci = kunci;
+    } else if (tipe === 'Benar/Salah') {
+      const bsKey = normalizeBenarSalahKey(kunci);
+      if (!bsKey) {
+        alert('Pilih Kunci Jawaban Benar atau Salah terlebih dahulu!');
+        return;
+      }
+      payload.opsi_a = '<p>Benar</p>';
+      payload.opsi_b = '<p>Salah</p>';
+      payload.kunci = bsKey;
     } else if (tipe === 'Isian' || tipe === 'Essay') {
       payload.kunci = kunci;
     } else if (tipe === 'Menjodohkan') {
@@ -823,7 +886,8 @@ export default function TambahSoalPage() {
       payload.kunci = JSON.stringify(kunciMap);
     }
 
-    const { data: insertedSoal, error } = await supabase.from('soal').insert(payload).select().single();
+    const { data: insertedRows, error } = await insertSoalRows([payload]);
+    const insertedSoal = insertedRows?.[0];
     
     if (error) {
       alert('Gagal menyimpan soal: ' + error.message);
@@ -838,7 +902,8 @@ export default function TambahSoalPage() {
       } else {
         alert('Soal berhasil disimpan!');
         // Reset form
-        setPertanyaan(''); setKunci('');
+        setPertanyaan('');
+        setKunci(tipe === 'Benar/Salah' ? 'BENAR' : '');
         setOpsi({ A: '', B: '', C: '', D: '', E: '' });
         setJodohkanPairs([{ id: Math.random().toString(36).substring(7), premis: '', respons: '' }]);
         setJodohkanPengecoh([]);
@@ -894,7 +959,11 @@ export default function TambahSoalPage() {
 
       // Auto fill form based on type
       setPertanyaan(wrapHTML(data.result.pertanyaan || ''));
-      setKunci(data.result.kunci || '');
+      setKunci(
+        targetTipe === 'Benar/Salah'
+          ? (normalizeBenarSalahKey(data.result.kunci) || 'BENAR')
+          : (data.result.kunci || '')
+      );
       
       if (targetTipe === 'PG' || targetTipe === 'PG Kompleks') {
         setOpsi({
@@ -1073,10 +1142,16 @@ export default function TambahSoalPage() {
     setBulkQuestions(prev => {
       const updated = [...prev];
       const nextItem = { ...updated[index], [field]: value };
-      if (field === 'tipe' && value === 'Menjodohkan' && (!Array.isArray(nextItem.pasangan) || nextItem.pasangan.length === 0)) {
-        nextItem.pasangan = [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }];
-        nextItem.pengecoh = nextItem.pengecoh || [];
-        nextItem.kunci = 'OTOMATIS';
+      if (field === 'tipe') {
+        if (value === 'Menjodohkan' && (!Array.isArray(nextItem.pasangan) || nextItem.pasangan.length === 0)) {
+          nextItem.pasangan = [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }];
+          nextItem.pengecoh = nextItem.pengecoh || [];
+          nextItem.kunci = 'OTOMATIS';
+        } else if (value === 'Benar/Salah') {
+          nextItem.opsi_a = 'Benar';
+          nextItem.opsi_b = 'Salah';
+          nextItem.kunci = normalizeBenarSalahKey(nextItem.kunci) || 'BENAR';
+        }
       }
       updated[index] = nextItem;
       return updated;
@@ -1124,14 +1199,14 @@ export default function TambahSoalPage() {
         tempId: Math.random().toString(36).substring(7),
         tipe: defaultTipe,
         pertanyaan: '',
-        opsi_a: '',
-        opsi_b: '',
+        opsi_a: defaultTipe === 'Benar/Salah' ? 'Benar' : '',
+        opsi_b: defaultTipe === 'Benar/Salah' ? 'Salah' : '',
         opsi_c: '',
         opsi_d: '',
         opsi_e: '',
         pasangan: defaultTipe === 'Menjodohkan' ? [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }] : [],
         pengecoh: [],
-        kunci: defaultTipe === 'Menjodohkan' ? 'OTOMATIS' : defaultTipe === 'Essay' ? '-' : 'A',
+        kunci: defaultTipe === 'Menjodohkan' ? 'OTOMATIS' : defaultTipe === 'Benar/Salah' ? 'BENAR' : defaultTipe === 'Essay' ? '-' : 'A',
         skor_maks: 10
       }
     ]);
@@ -1199,6 +1274,11 @@ export default function TambahSoalPage() {
             alert(`Soal No. ${i + 1} (PG Kompleks): Kunci mencantumkan Opsi ${emptyKeyOpt}, tetapi teks Opsi ${emptyKeyOpt} kosong!`);
             return;
           }
+        }
+      } else if (qTipe === 'Benar/Salah') {
+        if (!normalizeBenarSalahKey(q.kunci)) {
+          alert(`Soal No. ${i + 1} (Benar/Salah): Pilih kunci jawaban BENAR atau SALAH terlebih dahulu!`);
+          return;
         }
       } else if (qTipe === 'Isian') {
         if (!String(q.kunci ?? '').trim()) {
@@ -1271,6 +1351,20 @@ export default function TambahSoalPage() {
           };
         }
 
+        if (qTipe === 'Benar/Salah') {
+          return {
+            tipe: 'Benar/Salah',
+            pertanyaan: wrapHTML(q.pertanyaan),
+            opsi_a: '<p>Benar</p>',
+            opsi_b: '<p>Salah</p>',
+            opsi_c: null,
+            opsi_d: null,
+            opsi_e: null,
+            kunci: normalizeBenarSalahKey(q.kunci) || 'BENAR',
+            skor_maks: Number(q.skor_maks) || 10
+          };
+        }
+
         const isChoice = qTipe === 'PG' || qTipe === 'PG Kompleks';
         let finalKey = String(q.kunci ?? '').trim();
         if (qTipe === 'PG') {
@@ -1303,11 +1397,8 @@ export default function TambahSoalPage() {
         };
       });
 
-      // Insert ke tabel soal
-      const { data: insertedSoal, error: errInsert } = await supabase
-        .from('soal')
-        .insert(payloads)
-        .select('id');
+      // Insert ke tabel soal (dengan dukungan fallback otomatis Benar/Salah)
+      const { data: insertedSoal, error: errInsert } = await insertSoalRows(payloads);
 
       if (errInsert || !insertedSoal) throw errInsert;
 
@@ -1435,11 +1526,19 @@ export default function TambahSoalPage() {
         <div>
           <label className="block font-bold text-sm mb-2 text-slate-700">Tipe Soal <span className="text-rose-500">*</span></label>
           <select 
-            value={tipe} onChange={e=>setTipe(e.target.value)} 
+            value={tipe}
+            onChange={e => {
+              const nextTipe = e.target.value;
+              setTipe(nextTipe);
+              if (nextTipe === 'Benar/Salah' && !normalizeBenarSalahKey(kunci)) {
+                setKunci('BENAR');
+              }
+            }}
             className="w-full border-2 p-3 rounded-lg bg-slate-50 focus:ring-indigo-500 focus:border-indigo-500 font-bold outline-none"
           >
             <option value="PG">Pilihan Ganda (PG)</option>
             <option value="PG Kompleks">PG Kompleks (Banyak Jawaban)</option>
+            <option value="Benar/Salah">Benar / Salah</option>
             <option value="Menjodohkan">Menjodohkan (Tarik Garis)</option>
             <option value="Isian">Isian Singkat</option>
             <option value="Essay">Essay / Uraian</option>
@@ -1496,6 +1595,42 @@ export default function TambahSoalPage() {
                 formats={formats}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pilihan Kunci Khusus Benar / Salah */}
+      {tipe === 'Benar/Salah' && (
+        <div className="bg-teal-50/60 p-5 rounded-xl border border-teal-200 space-y-4">
+          <p className="text-sm text-teal-900 font-black flex items-center gap-2">
+            <CheckCircle2 size={18} className="text-teal-600" /> PILIH KUNCI JAWABAN (BENAR / SALAH)
+          </p>
+          <p className="text-xs text-slate-600">
+            Siswa akan disajikan pilihan <b>Benar</b> dan <b>Salah</b> untuk pernyataan di atas. Klik jawaban yang tepat sebagai kunci:
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => setKunci('BENAR')}
+              className={`p-4 rounded-xl border-2 font-black text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer ${
+                normalizeBenarSalahKey(kunci) === 'BENAR'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg shadow-emerald-600/25 scale-[1.01]'
+                  : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+              }`}
+            >
+              <CheckCircle2 size={22} /> BENAR
+            </button>
+            <button
+              type="button"
+              onClick={() => setKunci('SALAH')}
+              className={`p-4 rounded-xl border-2 font-black text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer ${
+                normalizeBenarSalahKey(kunci) === 'SALAH'
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-lg shadow-rose-600/25 scale-[1.01]'
+                  : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+              }`}
+            >
+              <XCircle size={22} /> SALAH
+            </button>
           </div>
         </div>
       )}
@@ -1581,7 +1716,7 @@ export default function TambahSoalPage() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t">
         <div>
-          {tipe !== 'Menjodohkan' && (
+          {tipe !== 'Menjodohkan' && tipe !== 'Benar/Salah' && (
             <>
               <label className="block font-bold text-sm mb-2 text-slate-700">Kunci Jawaban <span className="text-rose-500">*</span></label>
               <input 
@@ -1591,6 +1726,16 @@ export default function TambahSoalPage() {
                 placeholder="Contoh: A, B, atau Teks Isian" 
               />
             </>
+          )}
+          {tipe === 'Benar/Salah' && (
+            <div className={`p-4 rounded-lg border text-sm font-extrabold flex items-center gap-2 ${
+              normalizeBenarSalahKey(kunci) === 'SALAH'
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}>
+              {normalizeBenarSalahKey(kunci) === 'SALAH' ? <XCircle size={18} /> : <CheckCircle2 size={18} />}
+              Kunci Jawaban Terpilih: {normalizeBenarSalahKey(kunci) || 'BENAR'}
+            </div>
           )}
           {tipe === 'Menjodohkan' && (
              <div className="bg-emerald-50 text-emerald-700 p-4 rounded-lg border border-emerald-200 text-sm font-bold">
@@ -1723,6 +1868,7 @@ export default function TambahSoalPage() {
                     >
                       <option value="PG">Pilihan Ganda (PG)</option>
                       <option value="PG Kompleks">PG Kompleks</option>
+                      <option value="Benar/Salah">Benar / Salah</option>
                       <option value="Isian">Isian Singkat</option>
                       <option value="Essay">Essay / Uraian</option>
                       <option value="Menjodohkan">Menjodohkan</option>
@@ -1756,6 +1902,8 @@ export default function TambahSoalPage() {
                   <p className="text-xs text-slate-500">
                     {tipe === 'PG' || tipe === 'PG Kompleks' 
                       ? '✨ AI akan otomatis mengisi teks pertanyaan, opsi jawaban A, B, C, D, dan kunci jawaban.'
+                      : tipe === 'Benar/Salah'
+                      ? '✨ AI akan menyusun pernyataan soal dan menentukan kunci jawaban Benar atau Salah.'
                       : tipe === 'Essay' || tipe === 'Isian'
                       ? '✨ AI akan mengisi teks pertanyaan dan kunci/panduan indikator jawaban.'
                       : '✨ AI akan mengisi premis, respons yang benar, dan pengecoh.'
@@ -1906,6 +2054,7 @@ export default function TambahSoalPage() {
                     >
                       <option value="auto">Otomatis Deteksi dari Gambar</option>
                       <option value="PG">Pilihan Ganda (PG)</option>
+                      <option value="Benar/Salah">Benar / Salah</option>
                       <option value="Essay">Essay / Uraian</option>
                       <option value="Isian">Isian Singkat</option>
                     </select>
@@ -2047,6 +2196,7 @@ export default function TambahSoalPage() {
                       className="w-full border-2 border-slate-200 rounded-lg p-2 font-bold text-xs bg-white text-slate-700 outline-none focus:border-indigo-500"
                     >
                       <option value="PG">Pilihan Ganda (PG)</option>
+                      <option value="Benar/Salah">Benar / Salah</option>
                       <option value="HOTS">Analisis / HOTS</option>
                       <option value="Campuran">Campuran (PG + Esai)</option>
                       <option value="Essay">Essay / Uraian</option>
@@ -2239,6 +2389,10 @@ export default function TambahSoalPage() {
                   } else if (keyLetters.some(k => !optMap[k])) {
                     warningMsg = `Teks opsi kunci (${keyLetters.find(k => !optMap[k])}) kosong`;
                   }
+                } else if (qTipe === 'Benar/Salah') {
+                  if (!normalizeBenarSalahKey(q.kunci)) {
+                    warningMsg = 'Pilih kunci BENAR atau SALAH';
+                  }
                 } else if (qTipe === 'Isian' && !String(q.kunci ?? '').trim()) {
                   warningMsg = 'Kunci isian kosong';
                 } else if (qTipe === 'Menjodohkan') {
@@ -2268,6 +2422,7 @@ export default function TambahSoalPage() {
                         >
                           <option value="PG">PG (Pilihan Ganda)</option>
                           <option value="PG Kompleks">PG Kompleks</option>
+                          <option value="Benar/Salah">Benar / Salah</option>
                           <option value="Isian">Isian Singkat</option>
                           <option value="Essay">Essay / Uraian</option>
                           <option value="Menjodohkan">Menjodohkan</option>
@@ -2353,6 +2508,39 @@ export default function TambahSoalPage() {
                               </div>
                             );
                           })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pilihan Kunci Benar / Salah di Modal Preview */}
+                    {qTipe === 'Benar/Salah' && (
+                      <div className="mb-4 p-3.5 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2">
+                        <label className="block text-xs font-extrabold text-teal-900 uppercase tracking-wider">
+                          Pilih Kunci Jawaban (Benar / Salah):
+                        </label>
+                        <div className="grid grid-cols-2 gap-3">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateBulkQuestion(idx, 'kunci', 'BENAR')}
+                            className={`py-2.5 px-4 rounded-xl border-2 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                              normalizeBenarSalahKey(q.kunci) === 'BENAR'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                                : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                            }`}
+                          >
+                            <CheckCircle2 size={16} /> BENAR
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateBulkQuestion(idx, 'kunci', 'SALAH')}
+                            className={`py-2.5 px-4 rounded-xl border-2 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                              normalizeBenarSalahKey(q.kunci) === 'SALAH'
+                                ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                            }`}
+                          >
+                            <XCircle size={16} /> SALAH
+                          </button>
                         </div>
                       </div>
                     )}
@@ -2485,6 +2673,17 @@ export default function TambahSoalPage() {
                         {qTipe === 'Menjodohkan' ? (
                           <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
                             Otomatis sesuai pasangan Premis & Respons di atas
+                          </div>
+                        ) : qTipe === 'Benar/Salah' ? (
+                          <div className={`px-3 py-2 rounded-lg border text-xs font-extrabold flex items-center gap-1.5 ${
+                            normalizeBenarSalahKey(q.kunci) === 'SALAH'
+                              ? 'bg-rose-50 border-rose-200 text-rose-800'
+                              : normalizeBenarSalahKey(q.kunci) === 'BENAR'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}>
+                            {normalizeBenarSalahKey(q.kunci) === 'SALAH' ? <XCircle size={14} /> : <CheckCircle2 size={14} />}
+                            Kunci: {normalizeBenarSalahKey(q.kunci) || 'Belum dipilih'}
                           </div>
                         ) : (
                           <>

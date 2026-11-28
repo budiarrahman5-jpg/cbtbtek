@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { List, Edit, Trash2, Plus, Copy, Eye, X, CheckCircle2, Archive, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { normalizeSoalList, normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { List, Edit, Trash2, Plus, Copy, Eye, X, XCircle, CheckCircle2, Archive, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 
 export default function KelolaSoalPage() {
   const [soal, setSoal] = useState<any[]>([]);
@@ -78,14 +79,14 @@ export default function KelolaSoalPage() {
         .in('id', soalIds)
         .order('created_at', { ascending: true });
       data = filterDemoData(data, 'soal');
-      if (data) setSoal(data);
+      if (data) setSoal(normalizeSoalList(data));
     } else {
       let { data } = await supabase
         .from('soal')
         .select('*, paket_soal(paket(nama_paket))')
         .order('created_at', { ascending: false });
       data = filterDemoData(data, 'soal');
-      if (data) setSoal(data);
+      if (data) setSoal(normalizeSoalList(data));
     }
     
     setIsLoading(false);
@@ -196,6 +197,7 @@ export default function KelolaSoalPage() {
             <option value="ALL">-- Semua Tipe Soal --</option>
             <option value="PG">Pilihan Ganda (PG)</option>
             <option value="PG Kompleks">PG Kompleks</option>
+            <option value="Benar/Salah">Benar / Salah</option>
             <option value="Menjodohkan">Menjodohkan</option>
             <option value="Isian">Isian Singkat</option>
             <option value="Essay">Uraian / Essay</option>
@@ -268,7 +270,9 @@ export default function KelolaSoalPage() {
                     return v && String(v).trim() !== '' && String(v).trim() !== '<p><br></p>';
                   });
                   let kunciBadge = s.kunci || '-';
-                  if (s.tipe === 'Menjodohkan') {
+                  if (s.tipe === 'Benar/Salah') {
+                    kunciBadge = normalizeBenarSalahKey(s.kunci) || 'BENAR';
+                  } else if (s.tipe === 'Menjodohkan') {
                     try {
                       const kArr = JSON.parse(s.kunci || '[]');
                       if (Array.isArray(kArr)) kunciBadge = `${kArr.length} Pasang`;
@@ -306,9 +310,26 @@ export default function KelolaSoalPage() {
                             )}
                           </div>
                         )}
+                        {s.tipe === 'Benar/Salah' && (
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Opsi: Benar
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                              Opsi: Salah
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 text-center">
-                        <span className="inline-block max-w-[140px] truncate bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-md font-extrabold text-xs" title={String(kunciBadge)}>
+                        <span
+                          className={`inline-block max-w-[140px] truncate px-2.5 py-1 rounded-md font-extrabold text-xs border ${
+                            s.tipe === 'Benar/Salah' && kunciBadge === 'SALAH'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                          title={String(kunciBadge)}
+                        >
                           {kunciBadge}
                         </span>
                       </td>
@@ -395,6 +416,35 @@ export default function KelolaSoalPage() {
                             <div dangerouslySetInnerHTML={{ __html: text }} className={`prose prose-sm max-w-none ${isKey ? 'text-emerald-900 font-medium' : 'text-slate-700'}`} />
                           </div>
                           {isKey && <CheckCircle2 className="text-emerald-500 shrink-0" size={20} />}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {previewSoal.tipe === 'Benar/Salah' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+                    {(['BENAR', 'SALAH'] as const).map(val => {
+                      const isKey = normalizeBenarSalahKey(previewSoal.kunci) === val;
+                      return (
+                        <div
+                          key={val}
+                          className={`flex items-center justify-between p-3.5 rounded-xl border-2 font-bold ${
+                            isKey
+                              ? val === 'BENAR'
+                                ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                                : 'bg-rose-50 border-rose-500 text-rose-900'
+                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            {val === 'BENAR' ? <CheckCircle2 size={18} className={isKey ? 'text-emerald-600' : 'text-slate-400'} /> : <XCircle size={18} className={isKey ? 'text-rose-600' : 'text-slate-400'} />}
+                            {val === 'BENAR' ? 'Benar' : 'Salah'}
+                          </span>
+                          {isKey && (
+                            <span className="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-white border border-current">
+                              Kunci Jawaban
+                            </span>
+                          )}
                         </div>
                       );
                     })}

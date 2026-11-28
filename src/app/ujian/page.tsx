@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { normalizeSoalList, isBenarSalahJawabBenar, normalizeBenarSalahKey } from '@/lib/soal-helper';
 import { Laptop, Clock, Grid, ChevronLeft, ChevronRight, ChevronDown, HelpCircle, CheckCircle2, Link2, Lock, Maximize2, ShieldAlert, ShieldCheck, Trophy, Award, Sparkles, AlertTriangle, AlertCircle, Home, Check, ArrowRight, BookOpen, Eye, X, XCircle, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import clsx from 'clsx';
 import 'katex/dist/katex.min.css';
@@ -1106,7 +1107,7 @@ export default function UjianPage() {
     
     const { data } = await supabase.from('paket_soal').select('soal(*)').eq('paket_id', paketId);
     if (data) {
-      let soalArr = data.map((r: any) => r.soal).filter(Boolean);
+      let soalArr = normalizeSoalList(data.map((r: any) => r.soal));
       if (isAcak) {
         soalArr = soalArr.sort(() => Math.random() - 0.5);
       }
@@ -1400,6 +1401,9 @@ export default function UjianPage() {
 
   const isJawabanBenar = (soal: any, jwb: any) => {
     if (jwb === undefined || jwb === null || jwb === '') return false;
+    if (soal.tipe === 'Benar/Salah') {
+      return isBenarSalahJawabBenar(soal, jwb);
+    }
     if (soal.tipe === 'PG') {
       return typeof jwb === 'string' && jwb.trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase();
     }
@@ -1653,7 +1657,10 @@ export default function UjianPage() {
       const jwbSiswa = jawaban[soal.id];
       if (!jwbSiswa) return;
       
-      if (soal.tipe === 'PG') {
+      if (soal.tipe === 'Benar/Salah') {
+        if (isBenarSalahJawabBenar(soal, jwbSiswa)) totalSkorBenar += bobot;
+      } 
+      else if (soal.tipe === 'PG') {
         if (String(jwbSiswa).trim().toUpperCase() === (soal.kunci || '').trim().toUpperCase()) totalSkorBenar += bobot;
       } 
       else if (soal.tipe === 'PG Kompleks') {
@@ -2004,6 +2011,70 @@ export default function UjianPage() {
                         />
                       </div>
                     </label>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Benar / Salah */}
+            {soalAktif.tipe === 'Benar/Salah' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3">
+                {(['BENAR', 'SALAH'] as const).map((pilihan) => {
+                  const isSelected = normalizeBenarSalahKey(jawaban[soalAktif.id]) === pilihan;
+                  const isTrueOpt = pilihan === 'BENAR';
+                  return (
+                    <button
+                      key={pilihan}
+                      type="button"
+                      onClick={() => handleJawaban(soalAktif.id, pilihan)}
+                      className={clsx(
+                        "group flex items-center justify-between p-5 md:p-6 rounded-2xl border-2 cursor-pointer transition-all duration-200 active:scale-[0.99] text-left",
+                        isSelected
+                          ? isTrueOpt
+                            ? "border-emerald-500 bg-emerald-50/80 shadow-md shadow-emerald-100 ring-2 ring-emerald-500/20"
+                            : "border-rose-500 bg-rose-50/80 shadow-md shadow-rose-100 ring-2 ring-rose-500/20"
+                          : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50"
+                      )}
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className={clsx(
+                          "w-11 h-11 rounded-xl flex items-center justify-center transition-all shrink-0",
+                          isSelected
+                            ? isTrueOpt
+                              ? "bg-emerald-600 text-white shadow-sm"
+                              : "bg-rose-600 text-white shadow-sm"
+                            : isTrueOpt
+                              ? "bg-emerald-50 text-emerald-600 border border-emerald-200 group-hover:bg-emerald-100"
+                              : "bg-rose-50 text-rose-600 border border-rose-200 group-hover:bg-rose-100"
+                        )}>
+                          {isTrueOpt ? <CheckCircle2 size={24} /> : <XCircle size={24} />}
+                        </div>
+                        <div>
+                          <span className={clsx(
+                            fontOptionClass,
+                            "font-black tracking-wide block",
+                            isSelected
+                              ? isTrueOpt ? "text-emerald-900" : "text-rose-900"
+                              : "text-slate-800"
+                          )}>
+                            {isTrueOpt ? 'BENAR' : 'SALAH'}
+                          </span>
+                          <span className="text-xs text-slate-500 font-medium">
+                            {isTrueOpt ? 'Pernyataan di atas benar' : 'Pernyataan di atas salah'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className={clsx(
+                        "w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-all",
+                        isSelected
+                          ? isTrueOpt
+                            ? "border-emerald-600 bg-emerald-600"
+                            : "border-rose-600 bg-rose-600"
+                          : "border-slate-300 group-hover:border-indigo-400"
+                      )}>
+                        {isSelected && <div className="w-2.5 h-2.5 bg-white rounded-full" />}
+                      </div>
+                    </button>
                   );
                 })}
               </div>
