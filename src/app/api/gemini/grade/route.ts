@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
+import { normalizeSoalList, isBenarSalahJawabBenar, getSoalBobot, roundBobot, parseSkorValue } from '@/lib/soal-helper';
 
 export async function POST(req: Request) {
   try {
@@ -189,8 +189,9 @@ export async function POST(req: Request) {
         }
       }
 
-      const score = parseInt(text.replace(/[^0-9]/g, ''));
-      return isNaN(score) ? null : score;
+      const m = text.match(/\d+(?:[.,]\d+)?/);
+      const score = m ? parseFloat(m[0].replace(',', '.')) : NaN;
+      return isNaN(score) ? null : roundBobot(score, 2);
     };
 
     // 5. Loop per siswa dan koreksi jawaban essay/isian yang belum dinilai
@@ -200,22 +201,23 @@ export async function POST(req: Request) {
 
       for (const soal of essaySoalList) {
         const jwbSiswa = jawaban[soal.id];
+        const maksSoal = getSoalBobot(soal);
         
         // Nilai jika ada jawaban teks siswa
         if (jwbSiswa !== undefined && jwbSiswa !== null && String(jwbSiswa).trim() !== '') {
           const prompt = `Anda adalah guru pengoreksi ujian profesional.
-Tugas Anda: Berikan skor angka bulat antara 0 sampai ${soal.skor_maks || 10} untuk jawaban siswa berikut berdasarkan pertanyaan dan kunci/panduan guru.
+Tugas Anda: Berikan skor angka antara 0 sampai ${maksSoal} untuk jawaban siswa berikut berdasarkan pertanyaan dan kunci/panduan guru (boleh desimal misal 0.5 atau 2.5 jika jawaban sebagian tepat).
 
 Pertanyaan: ${soal.pertanyaan}
 Kunci / Panduan Jawaban Guru: ${soal.kunci || 'Tidak ada kunci spesifik. Berikan penilaian berdasarkan kelogisan, kelengkapan, dan ketepatan konsep.'}
 Jawaban Siswa: ${String(jwbSiswa)}
 
-PENTING: Output Anda HARUS HANYA SATU ANGKA BULAT (contoh: 8) tanpa penjelasan atau teks tambahan apapun.`;
+PENTING: Output Anda HARUS HANYA SATU ANGKA (contoh: ${maksSoal}) tanpa penjelasan atau teks tambahan apapun.`;
 
           try {
             const skorAI = await gradeSingle(prompt);
             if (skorAI !== null) {
-              const finalSkor = Math.min(Math.max(0, skorAI), soal.skor_maks || 10);
+              const finalSkor = roundBobot(Math.min(Math.max(0, skorAI), maksSoal), 2);
               jawaban[`koreksi_${soal.id}`] = finalSkor;
               skorPerSoalMap[soal.id] = finalSkor;
               hasChanges = true;
@@ -232,11 +234,11 @@ PENTING: Output Anda HARUS HANYA SATU ANGKA BULAT (contoh: 8) tanpa penjelasan a
       let totalSkorMaks = 0;
 
       soalList.forEach((soal: any) => {
-        const bobot = soal.skor_maks || 10;
+        const bobot = getSoalBobot(soal);
         totalSkorMaks += bobot;
 
         if (jawaban[`koreksi_${soal.id}`] !== undefined && jawaban[`koreksi_${soal.id}`] !== '') {
-          totalSkorBenar += Number(jawaban[`koreksi_${soal.id}`]);
+          totalSkorBenar += parseSkorValue(jawaban[`koreksi_${soal.id}`], 0);
           return;
         }
 
@@ -280,7 +282,7 @@ PENTING: Output Anda HARUS HANYA SATU ANGKA BULAT (contoh: 8) tanpa penjelasan a
         }
       });
 
-      const skorAkhir = totalSkorMaks > 0 ? Math.round((totalSkorBenar / totalSkorMaks) * 100) : 0;
+      const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
 
       await supabase.from('hasil').update({
         detail_jawaban: jawaban,

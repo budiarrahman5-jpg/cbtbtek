@@ -3,7 +3,16 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalItem, normalizeBenarSalahKey, updateSoalRow } from '@/lib/soal-helper';
+import {
+  normalizeSoalItem,
+  normalizeBenarSalahKey,
+  updateSoalRow,
+  getDefaultBobotByTipe,
+  sanitizeBobotInput,
+  parseBobot,
+  formatBobot,
+  getSoalBobot,
+} from '@/lib/soal-helper';
 import { PlusCircle, Save, Image as ImageIcon, Link2, Trash2, Plus, Edit, CheckCircle2, XCircle } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useRouter, useParams } from 'next/navigation';
@@ -41,7 +50,7 @@ export default function EditSoalPage() {
   const [tipe, setTipe] = useState('PG');
   const [pertanyaan, setPertanyaan] = useState('');
   const [kunci, setKunci] = useState('');
-  const [skor, setSkor] = useState(10);
+  const [skorInput, setSkorInput] = useState('1');
   
   // Opsi untuk PG (Rich Text)
   const [opsi, setOpsi] = useState({ A: '', B: '', C: '', D: '', E: '' });
@@ -72,7 +81,7 @@ export default function EditSoalPage() {
       }
       setTipe(data.tipe);
       setPertanyaan(data.pertanyaan);
-      setSkor(data.skor_maks);
+      setSkorInput(formatBobot(getSoalBobot(data)));
       
       if (data.tipe === 'PG' || data.tipe === 'PG Kompleks') {
         const wrapHTML = (txt: string) => {
@@ -196,10 +205,16 @@ export default function EditSoalPage() {
       return;
     }
 
+    const parsedSkor = parseBobot(skorInput, NaN);
+    if (!skorInput || !Number.isFinite(parsedSkor) || parsedSkor <= 0) {
+      alert('Masukkan Skor Maksimal (Bobot) yang valid, contoh: 1 atau 2,5!');
+      return;
+    }
+
     const payload: any = {
       tipe: tipe,
       pertanyaan: pertanyaan,
-      skor_maks: skor,
+      skor_maks: parsedSkor,
     };
 
     if (tipe === 'PG' || tipe === 'PG Kompleks') {
@@ -290,7 +305,12 @@ export default function EditSoalPage() {
             value={tipe}
             onChange={e => {
               const nextTipe = e.target.value;
+              const prevDefault = getDefaultBobotByTipe(tipe);
+              const currVal = parseBobot(skorInput, prevDefault);
               setTipe(nextTipe);
+              if (currVal === prevDefault) {
+                setSkorInput(formatBobot(getDefaultBobotByTipe(nextTipe)));
+              }
               if (nextTipe === 'Benar/Salah' && !normalizeBenarSalahKey(kunci)) {
                 setKunci('BENAR');
               }
@@ -502,10 +522,15 @@ export default function EditSoalPage() {
           )}
         </div>
         <div>
-          <label className="block font-bold text-sm mb-2 text-slate-700">Skor Maksimal (Bobot)</label>
+          <label className="block font-bold text-sm mb-2 text-slate-700">
+            Skor Maksimal (Bobot) <span className="text-xs font-normal text-slate-400">(Bisa desimal pakai koma, misal 2,5)</span>
+          </label>
           <input 
-            type="number" 
-            value={skor} onChange={e=>setSkor(Number(e.target.value))}
+            type="text"
+            inputMode="decimal"
+            value={skorInput}
+            onChange={e => setSkorInput(sanitizeBobotInput(e.target.value))}
+            placeholder="Contoh: 1 atau 2,5"
             className="w-full border-2 p-3 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 outline-none font-black text-indigo-800 text-lg" 
           />
         </div>

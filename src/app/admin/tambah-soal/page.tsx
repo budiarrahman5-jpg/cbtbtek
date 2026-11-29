@@ -3,7 +3,14 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeBenarSalahKey, insertSoalRows } from '@/lib/soal-helper';
+import {
+  normalizeBenarSalahKey,
+  insertSoalRows,
+  getDefaultBobotByTipe,
+  sanitizeBobotInput,
+  parseBobot,
+  formatBobot,
+} from '@/lib/soal-helper';
 import { PlusCircle, Save, Image as ImageIcon, Link2, Trash2, Plus, Download, Upload, FileSpreadsheet, Sparkles, X, XCircle, Camera, FileText, BookOpen, AlertCircle, RefreshCw, CheckCircle2, Layers, Sliders, Check } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import * as XLSX from 'xlsx';
@@ -40,7 +47,7 @@ export default function TambahSoalPage() {
   const [tipe, setTipe] = useState('PG');
   const [pertanyaan, setPertanyaan] = useState('');
   const [kunci, setKunci] = useState('');
-  const [skor, setSkor] = useState(10);
+  const [skorInput, setSkorInput] = useState('1');
   
   // Opsi untuk PG (Rich Text)
   const [opsi, setOpsi] = useState({ A: '', B: '', C: '', D: '', E: '' });
@@ -110,7 +117,7 @@ export default function TambahSoalPage() {
         Opsi_D: 'Medan',
         Opsi_E: 'Makassar',
         Kunci: 'A',
-        Skor: 10
+        Skor: 1
       },
       {
         No: 2,
@@ -122,7 +129,7 @@ export default function TambahSoalPage() {
         Opsi_D: '70',
         Opsi_E: '',
         Kunci: 'B',
-        Skor: 10
+        Skor: '2,5'
       },
       {
         No: 3,
@@ -134,7 +141,7 @@ export default function TambahSoalPage() {
         Opsi_D: 'Kuda Laut',
         Opsi_E: 'Pesut',
         Kunci: 'A, C, E',
-        Skor: 15
+        Skor: 1
       },
       {
         No: 4,
@@ -146,7 +153,7 @@ export default function TambahSoalPage() {
         Opsi_D: '',
         Opsi_E: '',
         Kunci: 'Benar',
-        Skor: 10
+        Skor: 1
       },
       {
         No: 5,
@@ -158,7 +165,7 @@ export default function TambahSoalPage() {
         Opsi_D: '',
         Opsi_E: '',
         Kunci: 'Soekarno',
-        Skor: 15
+        Skor: 2
       },
       {
         No: 6,
@@ -170,7 +177,7 @@ export default function TambahSoalPage() {
         Opsi_D: '',
         Opsi_E: '',
         Kunci: 'Tumbuhan hijau mengubah air dan karbon dioksida menjadi glukosa dan oksigen dengan bantuan cahaya matahari.',
-        Skor: 20
+        Skor: 4
       },
       {
         No: 7,
@@ -182,7 +189,7 @@ export default function TambahSoalPage() {
         Opsi_D: 'Bangkok',
         Opsi_E: '',
         Kunci: 'Otomatis',
-        Skor: 20
+        Skor: 1
       }
     ];
 
@@ -192,7 +199,7 @@ export default function TambahSoalPage() {
       { Kolom: 'Pertanyaan', Keterangan: 'Wajib diisi teks pokok soal / pernyataan lengkap.' },
       { Kolom: 'Opsi_A s.d. Opsi_E', Keterangan: 'Wajib diisi minimal Opsi_A dan Opsi_B untuk tipe PG dan PG Kompleks (Opsi_E opsional jika hanya 4 pilihan). Untuk Benar/Salah, boleh dikosongkan (otomatis Benar & Salah) atau diisi Benar pada Opsi_A dan Salah pada Opsi_B. Untuk Menjodohkan, tulis pasangan dengan tanda "=" (contoh: Indonesia = Jakarta), dan tulis teks tanpa "=" jika ingin dijadikan pengecoh.' },
       { Kolom: 'Kunci', Keterangan: 'PG: satu huruf (A/B/C/D/E). PG Kompleks: huruf dipisahkan koma (contoh: A, C). Benar/Salah: tulis Benar atau Salah (atau B / S). Isian: teks/angka jawaban tepat. Essay: panduan jawaban atau tanda "-". Menjodohkan: otomatis dari pasangan "=".' },
-      { Kolom: 'Skor', Keterangan: 'Bobot nilai maksimal per butir soal (angka bulat, default 10).' },
+      { Kolom: 'Skor', Keterangan: 'Bobot nilai maksimal per butir soal. Bisa angka bulat atau desimal memakai koma, misal 2,5 (default otomatis jika dikosongkan: Pilihan Ganda = 1, Isian = 2, Essay = 4).' },
       { Kolom: 'Catatan Penting', Keterangan: 'Hapus baris contoh pada sheet Template_Soal sebelum mengisi soal Anda, lalu klik tombol Upload Excel di halaman Tambah Soal untuk memeriksa preview sebelum disimpan.' }
     ];
 
@@ -515,9 +522,9 @@ export default function TambahSoalPage() {
           }
         }
 
-        // Parsing Skor Maksimal
-        const cleanedSkorNum = parseFloat(rawSkor.replace(',', '.').replace(/[^0-9.]/g, ''));
-        const finalSkor = !isNaN(cleanedSkorNum) && cleanedSkorNum > 0 ? Math.round(cleanedSkorNum) : 10;
+        // Parsing Skor Maksimal (mendukung desimal koma misal 2,5 dan default per tipe soal)
+        const finalSkor = parseBobot(rawSkor, getDefaultBobotByTipe(finalTipe));
+        const finalSkorInput = formatBobot(finalSkor);
 
         // Bangun objek soal khusus Benar / Salah
         if (finalTipe === 'Benar/Salah') {
@@ -536,7 +543,8 @@ export default function TambahSoalPage() {
             opsi_d: '',
             opsi_e: '',
             kunci: bsKey,
-            skor_maks: finalSkor
+            skor_maks: finalSkor,
+            skor_input: finalSkorInput
           });
           continue;
         }
@@ -637,7 +645,8 @@ export default function TambahSoalPage() {
             pasangan,
             pengecoh,
             kunci: 'OTOMATIS',
-            skor_maks: finalSkor
+            skor_maks: finalSkor,
+            skor_input: finalSkorInput
           });
           continue;
         }
@@ -722,7 +731,8 @@ export default function TambahSoalPage() {
           opsi_d: optD,
           opsi_e: optE,
           kunci: finalKunci,
-          skor_maks: finalSkor
+          skor_maks: finalSkor,
+          skor_input: finalSkorInput
         });
       }
 
@@ -843,10 +853,16 @@ export default function TambahSoalPage() {
       return;
     }
 
+    const parsedSkor = parseBobot(skorInput, NaN);
+    if (!skorInput || !Number.isFinite(parsedSkor) || parsedSkor <= 0) {
+      alert('Masukkan Skor Maksimal (Bobot) yang valid, contoh: 1 atau 2,5!');
+      return;
+    }
+
     const payload: any = {
       tipe: tipe,
       pertanyaan: pertanyaan,
-      skor_maks: skor,
+      skor_maks: parsedSkor,
     };
 
     if (tipe === 'PG' || tipe === 'PG Kompleks') {
@@ -950,6 +966,7 @@ export default function TambahSoalPage() {
       
       const targetTipe = data.tipe || tipe;
       setTipe(targetTipe);
+      setSkorInput(formatBobot(parseBobot(data.result?.skor_maks, getDefaultBobotByTipe(targetTipe))));
 
       const wrapHTML = (txt: string) => {
         if (!txt) return '';
@@ -1141,8 +1158,16 @@ export default function TambahSoalPage() {
   const handleUpdateBulkQuestion = (index: number, field: string, value: any) => {
     setBulkQuestions(prev => {
       const updated = [...prev];
-      const nextItem = { ...updated[index], [field]: value };
+      const prevItem = updated[index];
+      const nextItem = { ...prevItem, [field]: value };
       if (field === 'tipe') {
+        const oldDefault = getDefaultBobotByTipe(prevItem?.tipe);
+        const currBobot = parseBobot(prevItem?.skor_input ?? prevItem?.skor_maks, oldDefault);
+        if (currBobot === oldDefault) {
+          const newDefault = getDefaultBobotByTipe(value);
+          nextItem.skor_maks = newDefault;
+          nextItem.skor_input = formatBobot(newDefault);
+        }
         if (value === 'Menjodohkan' && (!Array.isArray(nextItem.pasangan) || nextItem.pasangan.length === 0)) {
           nextItem.pasangan = [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }];
           nextItem.pengecoh = nextItem.pengecoh || [];
@@ -1152,6 +1177,10 @@ export default function TambahSoalPage() {
           nextItem.opsi_b = 'Salah';
           nextItem.kunci = normalizeBenarSalahKey(nextItem.kunci) || 'BENAR';
         }
+      } else if (field === 'skor_input') {
+        const cleanStr = sanitizeBobotInput(String(value ?? ''));
+        nextItem.skor_input = cleanStr;
+        nextItem.skor_maks = parseBobot(cleanStr, getDefaultBobotByTipe(nextItem.tipe));
       }
       updated[index] = nextItem;
       return updated;
@@ -1193,6 +1222,7 @@ export default function TambahSoalPage() {
 
   const handleAddBlankBulkQuestion = () => {
     const defaultTipe = tipe || 'PG';
+    const defaultBobot = getDefaultBobotByTipe(defaultTipe);
     setBulkQuestions(prev => [
       ...prev,
       {
@@ -1207,7 +1237,8 @@ export default function TambahSoalPage() {
         pasangan: defaultTipe === 'Menjodohkan' ? [{ id: Math.random().toString(36).substring(2, 9), premis: '', respons: '' }] : [],
         pengecoh: [],
         kunci: defaultTipe === 'Menjodohkan' ? 'OTOMATIS' : defaultTipe === 'Benar/Salah' ? 'BENAR' : defaultTipe === 'Essay' ? '-' : 'A',
-        skor_maks: 10
+        skor_maks: defaultBobot,
+        skor_input: formatBobot(defaultBobot)
       }
     ]);
   };
@@ -1231,6 +1262,11 @@ export default function TambahSoalPage() {
 
       if (!pertanyaanTxt) {
         alert(`Soal No. ${i + 1} belum memiliki teks pertanyaan!`);
+        return;
+      }
+
+      if (q.skor_input !== undefined && !Number.isFinite(parseBobot(q.skor_input, NaN))) {
+        alert(`Soal No. ${i + 1} memiliki Bobot Skor yang belum diisi atau tidak valid (contoh: 1 atau 2,5)!`);
         return;
       }
 
@@ -1313,6 +1349,7 @@ export default function TambahSoalPage() {
 
       const payloads = bulkQuestions.map(q => {
         const qTipe = q.tipe || 'PG';
+        const qBobot = parseBobot(q.skor_input ?? q.skor_maks, getDefaultBobotByTipe(qTipe));
 
         if (qTipe === 'Menjodohkan') {
           const rawPairs = (Array.isArray(q.pasangan) ? q.pasangan : []).filter(
@@ -1347,7 +1384,7 @@ export default function TambahSoalPage() {
             opsi_d: null,
             opsi_e: null,
             kunci: JSON.stringify(kunciMap),
-            skor_maks: Number(q.skor_maks) || 10
+            skor_maks: qBobot
           };
         }
 
@@ -1361,7 +1398,7 @@ export default function TambahSoalPage() {
             opsi_d: null,
             opsi_e: null,
             kunci: normalizeBenarSalahKey(q.kunci) || 'BENAR',
-            skor_maks: Number(q.skor_maks) || 10
+            skor_maks: qBobot
           };
         }
 
@@ -1393,7 +1430,7 @@ export default function TambahSoalPage() {
           opsi_d: isChoice && String(q.opsi_d ?? '').trim() ? wrapHTML(q.opsi_d) : null,
           opsi_e: isChoice && String(q.opsi_e ?? '').trim() ? wrapHTML(q.opsi_e) : null,
           kunci: finalKey,
-          skor_maks: Number(q.skor_maks) || 10
+          skor_maks: qBobot
         };
       });
 
@@ -1530,6 +1567,7 @@ export default function TambahSoalPage() {
             onChange={e => {
               const nextTipe = e.target.value;
               setTipe(nextTipe);
+              setSkorInput(formatBobot(getDefaultBobotByTipe(nextTipe)));
               if (nextTipe === 'Benar/Salah' && !normalizeBenarSalahKey(kunci)) {
                 setKunci('BENAR');
               }
@@ -1744,10 +1782,15 @@ export default function TambahSoalPage() {
           )}
         </div>
         <div>
-          <label className="block font-bold text-sm mb-2 text-slate-700">Skor Maksimal (Bobot)</label>
+          <label className="block font-bold text-sm mb-2 text-slate-700">
+            Skor Maksimal (Bobot) <span className="text-xs font-normal text-slate-400">(Bisa desimal pakai koma, misal 2,5)</span>
+          </label>
           <input 
-            type="number" 
-            value={skor} onChange={e=>setSkor(Number(e.target.value))}
+            type="text"
+            inputMode="decimal"
+            value={skorInput}
+            onChange={e => setSkorInput(sanitizeBobotInput(e.target.value))}
+            placeholder="Contoh: 1 atau 2,5"
             className="w-full border-2 p-3 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 outline-none font-black text-indigo-800 text-lg" 
           />
         </div>
@@ -1862,7 +1905,11 @@ export default function TambahSoalPage() {
                     </label>
                     <select
                       value={tipe}
-                      onChange={(e) => setTipe(e.target.value)}
+                      onChange={(e) => {
+                        const nextTipe = e.target.value;
+                        setTipe(nextTipe);
+                        setSkorInput(formatBobot(getDefaultBobotByTipe(nextTipe)));
+                      }}
                       disabled={isAILoading}
                       className="w-full border-2 border-slate-200 rounded-xl p-2.5 font-bold text-xs bg-white text-slate-800 focus:border-indigo-500 outline-none transition-all"
                     >
@@ -2724,13 +2771,18 @@ export default function TambahSoalPage() {
 
                       <div>
                         <label className="block text-xs font-bold text-slate-600 mb-1">
-                          Bobot Skor:
+                          Bobot Skor <span className="font-normal text-slate-400">(bisa koma, misal 2,5)</span>:
                         </label>
                         <input
-                          type="number"
-                          min="1"
-                          value={q.skor_maks || 10}
-                          onChange={(e) => handleUpdateBulkQuestion(idx, 'skor_maks', Number(e.target.value))}
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="Contoh: 1 atau 2,5"
+                          value={
+                            q.skor_input !== undefined
+                              ? q.skor_input
+                              : formatBobot(parseBobot(q.skor_maks, getDefaultBobotByTipe(qTipe)))
+                          }
+                          onChange={(e) => handleUpdateBulkQuestion(idx, 'skor_input', e.target.value)}
                           className="w-full border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold text-indigo-700 focus:border-indigo-500 outline-none"
                         />
                       </div>

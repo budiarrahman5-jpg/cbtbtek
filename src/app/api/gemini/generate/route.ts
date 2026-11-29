@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { normalizeBenarSalahKey, getDefaultBobotByTipe, parseBobot } from '@/lib/soal-helper';
 
 function cleanMathNotation(text: string): string {
   if (!text || typeof text !== 'string') return text || '';
@@ -88,7 +88,7 @@ function normalizeSingleQuestion(item: any, fallbackTipe: string = 'PG') {
     opsi_d: cleanMathNotation(item.opsi_d || item.opsiD || item.d || item.D || item.options?.D || item.options?.d || item.pilihan_d || ''),
     opsi_e: cleanMathNotation(item.opsi_e || item.opsiE || item.e || item.E || item.options?.E || item.options?.e || item.pilihan_e || ''),
     kunci: cleanMathNotation((item.kunci || item.kunci_jawaban || item.kunciJawaban || item.jawaban || item.answer || item.correct_answer || '').toString().trim().toUpperCase()),
-    skor_maks: Number(item.skor_maks || item.skor || 10),
+    skor_maks: parseBobot(item.skor_maks ?? item.skor, getDefaultBobotByTipe(targetTipe)),
     pasangan: item.pasangan || [],
     pengecoh: item.pengecoh || []
   };
@@ -433,7 +433,7 @@ ${tipe === 'Benar/Salah' ? `{
       "opsi_d": "",
       "opsi_e": "",
       "kunci": "BENAR atau SALAH (variasikan secara proporsional antara BENAR dan SALAH)",
-      "skor_maks": 10
+      "skor_maks": 1
     }
   ]
 }` : `{
@@ -448,7 +448,7 @@ ${tipe === 'Benar/Salah' ? `{
       "opsi_d": "Teks pilihan jawaban D",
       "opsi_e": "",
       "kunci": "Kunci jawaban huruf kapital yang benar (contoh: 'A' atau 'B', atau panduan singkat jika essay)",
-      "skor_maks": 10
+      "skor_maks": ${getDefaultBobotByTipe(tipe === 'Campuran' ? 'PG' : tipe)}
     }
   ]
 }`}`;

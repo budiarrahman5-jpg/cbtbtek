@@ -72,14 +72,16 @@ CREATE TABLE IF NOT EXISTS public.soal (
     opsi_d TEXT,
     opsi_e TEXT,
     kunci TEXT,
-    skor_maks INTEGER DEFAULT 10,
+    skor_maks FLOAT DEFAULT 1,
     gambar_url TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
--- Penyesuaian constraint tipe soal agar database lama mendukung 'Benar/Salah':
+-- Penyesuaian constraint tipe soal & dukungan skor desimal (misal 2,5) agar database lama kompatibel:
 ALTER TABLE public.soal DROP CONSTRAINT IF EXISTS soal_tipe_check;
 ALTER TABLE public.soal ADD CONSTRAINT soal_tipe_check CHECK (tipe IN ('PG', 'PG Kompleks', 'Benar/Salah', 'Isian', 'Essay', 'Menjodohkan'));
+ALTER TABLE public.soal ALTER COLUMN skor_maks TYPE FLOAT USING skor_maks::FLOAT;
+ALTER TABLE public.soal ALTER COLUMN skor_maks SET DEFAULT 1;
 
 -- ==============================================================================
 -- 5. TABEL PAKET_SOAL (Relasi Many-to-Many Paket <-> Soal)

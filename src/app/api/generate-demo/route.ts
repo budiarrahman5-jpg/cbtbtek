@@ -63,7 +63,7 @@ export async function POST() {
         opsi_d: 'Medan',
         opsi_e: 'Semarang',
         kunci: 'C',
-        skor_maks: 20
+        skor_maks: 1
       },
       {
         tipe: 'PG Kompleks',
@@ -74,7 +74,7 @@ export async function POST() {
         opsi_d: 'Kuda Laut',
         opsi_e: 'Penyu',
         kunci: 'A,C',
-        skor_maks: 20
+        skor_maks: 1
       },
       {
         tipe: 'Benar/Salah',
@@ -82,19 +82,19 @@ export async function POST() {
         opsi_a: '<p>Benar</p>',
         opsi_b: '<p>Salah</p>',
         kunci: 'BENAR',
-        skor_maks: 15
+        skor_maks: 1
       },
       {
         tipe: 'Isian',
         pertanyaan: 'Siapakah presiden pertama Republik Indonesia?',
         kunci: 'Soekarno',
-        skor_maks: 20
+        skor_maks: 2
       },
       {
         tipe: 'Essay',
         pertanyaan: 'Jelaskan bagaimana proses terjadinya hujan secara singkat!',
         kunci: '',
-        skor_maks: 20
+        skor_maks: 4
       },
       {
         tipe: 'Menjodohkan',
@@ -103,7 +103,7 @@ export async function POST() {
         opsi_b: 'Jepang|Tokyo',
         opsi_c: 'Korea Selatan|Seoul',
         kunci: 'Indonesia-Jakarta, Jepang-Tokyo, Korea Selatan-Seoul',
-        skor_maks: 20
+        skor_maks: 1
       }
     ];
 

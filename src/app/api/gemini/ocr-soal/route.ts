@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { normalizeBenarSalahKey, getDefaultBobotByTipe, parseBobot } from '@/lib/soal-helper';
 
 // Helper membersihkan notasi matematika LaTeX ke teks Unicode yang rapi
 function cleanMathNotation(text: string): string {
@@ -225,7 +225,7 @@ Tugas Anda:
    - "opsi_e": Teks opsi pilihan E jika ada (misal tingkat SMA/SMK). Jika tidak ada opsi E, kosongkan string "".
    - "kunci": Kunci jawaban yang benar ('A', 'B', 'C', 'D', 'E' untuk PG; atau kalimat jawaban singkat untuk Essay/Isian).
      PENTING: Jika pada lembaran terdapat coretan/tanda lingkaran pensil/kunci jawaban, gunakan itu. Jika naskah belum dikerjakan/kosong, pecahkan soal dan pilih/tulis jawaban yang benar!
-   - "skor_maks": Beri nilai skor default (10 untuk PG, 20 untuk Essay).
+   - "skor_maks": Beri nilai skor default sesuai tipe soal (1 untuk PG/Benar-Salah, 2 untuk Isian, 4 untuk Essay), atau sesuai bobot yang tertulis di naskah.
 3. Jangan sertakan judul kop ujian, halaman buku, nama guru, atau petunjuk umum sebagai butir soal.
 4. Output HARUS berupa JSON murni dengan struktur persis:
 {
@@ -239,7 +239,7 @@ Tugas Anda:
       "opsi_d": "Teks opsi D",
       "opsi_e": "Teks opsi E",
       "kunci": "A",
-      "skor_maks": 10
+      "skor_maks": 1
     }
   ]
 }`;
@@ -301,7 +301,7 @@ Tugas Anda:
         opsi_d,
         opsi_e,
         kunci,
-        skor_maks: Number(q.skor_maks) || 10
+        skor_maks: parseBobot(q.skor_maks, getDefaultBobotByTipe(t))
       };
     }).filter(q => q.pertanyaan.length >= 3);
 

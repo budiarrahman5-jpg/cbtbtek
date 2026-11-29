@@ -3,7 +3,14 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
+import {
+  normalizeSoalList,
+  isBenarSalahJawabBenar,
+  getSoalBobot,
+  formatBobot,
+  roundBobot,
+  parseSkorValue,
+} from '@/lib/soal-helper';
 import { PieChart, Search, Printer, FileSpreadsheet, Check, X, Download, ArrowUpDown, Users, CheckCircle2, Clock } from 'lucide-react';
 import clsx from 'clsx';
 import * as XLSX from 'xlsx';
@@ -51,9 +58,9 @@ export default function AnalisisSoalPage() {
   };
 
   const hitungSkorSoal = (soal: any, jwb: any, detailJawaban: any) => {
-    const bobot = soal.skor_maks || 10;
+    const bobot = getSoalBobot(soal);
     if (detailJawaban && detailJawaban[`koreksi_${soal.id}`] !== undefined && detailJawaban[`koreksi_${soal.id}`] !== '') {
-      return Number(detailJawaban[`koreksi_${soal.id}`]);
+      return parseSkorValue(detailJawaban[`koreksi_${soal.id}`], 0);
     }
 
     if (!jwb) return 0;
@@ -71,7 +78,7 @@ export default function AnalisisSoalPage() {
       let benarCount = 0;
       if (Array.isArray(jwb)) {
         jwb.forEach((x: string) => { if (kunciArr.includes(x)) benarCount++; });
-        return kunciArr.length > 0 ? Math.round((benarCount / kunciArr.length) * bobot) : 0;
+        return kunciArr.length > 0 ? roundBobot((benarCount / kunciArr.length) * bobot, 2) : 0;
       }
       return 0;
     }
@@ -85,7 +92,7 @@ export default function AnalisisSoalPage() {
             if (kunciAsli.find((k: any) => k.premisId === c.premisId && k.responsId === c.responsId)) benarCount++;
           });
         }
-        return kunciAsli.length > 0 ? Math.round((benarCount / kunciAsli.length) * bobot) : 0;
+        return kunciAsli.length > 0 ? roundBobot((benarCount / kunciAsli.length) * bobot, 2) : 0;
       } catch (e) {
         return 0;
       }
@@ -116,7 +123,7 @@ export default function AnalisisSoalPage() {
     rawSoal = filterDemoData(rawSoal, 'soal') || [];
     setSoalList(rawSoal);
 
-    const totalBobotMaks = rawSoal.reduce((sum: number, s: any) => sum + (s.skor_maks || 10), 0) || 100;
+    const totalBobotMaks = rawSoal.reduce((sum: number, s: any) => sum + getSoalBobot(s), 0) || 100;
 
     // 2. Ambil data seluruh siswa yang terdaftar di kelas yang dipilih
     let userQuery = supabase
@@ -178,8 +185,8 @@ export default function AnalisisSoalPage() {
           return hitungSkorSoal(soal, jwb, detailJawaban);
         });
 
-        const totalSkor = scores.reduce((sum: number, sc: number) => sum + sc, 0);
-        const nilaiAkhir = Math.round((totalSkor / totalBobotMaks) * 100);
+        const totalSkor = roundBobot(scores.reduce((sum: number, sc: number) => sum + sc, 0), 2);
+        const nilaiAkhir = roundBobot((totalSkor / totalBobotMaks) * 100, 2);
         const isTuntas = nilaiAkhir >= kkm;
 
         return {
@@ -228,12 +235,12 @@ export default function AnalisisSoalPage() {
     const countBelum = totalSiswa - countPeserta;
 
     if (countPeserta > 0) {
-      const sumJumlah = pesertaUjian.reduce((acc: number, s: any) => acc + s.totalSkor, 0);
-      const sumNilai = pesertaUjian.reduce((acc: number, s: any) => acc + s.nilaiAkhir, 0);
-      const minNilai = Math.min(...pesertaUjian.map((s: any) => s.nilaiAkhir));
-      const maxNilai = Math.max(...pesertaUjian.map((s: any) => s.nilaiAkhir));
-      const minJumlah = Math.min(...pesertaUjian.map((s: any) => s.totalSkor));
-      const maxJumlah = Math.max(...pesertaUjian.map((s: any) => s.totalSkor));
+      const sumJumlah = roundBobot(pesertaUjian.reduce((acc: number, s: any) => acc + s.totalSkor, 0), 2);
+      const sumNilai = roundBobot(pesertaUjian.reduce((acc: number, s: any) => acc + s.nilaiAkhir, 0), 2);
+      const minNilai = roundBobot(Math.min(...pesertaUjian.map((s: any) => s.nilaiAkhir)), 2);
+      const maxNilai = roundBobot(Math.max(...pesertaUjian.map((s: any) => s.nilaiAkhir)), 2);
+      const minJumlah = roundBobot(Math.min(...pesertaUjian.map((s: any) => s.totalSkor)), 2);
+      const maxJumlah = roundBobot(Math.max(...pesertaUjian.map((s: any) => s.totalSkor)), 2);
       const avgNilai = parseFloat((sumNilai / countPeserta).toFixed(2));
       const avgJumlah = parseFloat((sumJumlah / countPeserta).toFixed(2));
       const countTuntas = pesertaUjian.filter((s: any) => s.isTuntas).length;
@@ -262,7 +269,7 @@ export default function AnalisisSoalPage() {
       const kelompokBawah = sortedPeserta.slice(midIndex);
 
       const items = rawSoal.map((soal: any, sIdx: number) => {
-        const bobot = soal.skor_maks || 10;
+        const bobot = getSoalBobot(soal);
         const sumItemScore = pesertaUjian.reduce((acc: number, s: any) => acc + s.scores[sIdx], 0);
         const avgItemScore = sumItemScore / countPeserta;
         
@@ -635,19 +642,19 @@ export default function AnalisisSoalPage() {
                               : isHigh ? "bg-indigo-50 text-indigo-700 font-black" : "bg-white text-slate-400"
                           )}
                         >
-                          {s.statusUjian === 'Belum Ujian' ? '-' : sc}
+                          {s.statusUjian === 'Belum Ujian' ? '-' : formatBobot(sc)}
                         </td>
                       );
                     })}
 
                     <td className="p-2 border border-slate-200 font-black bg-amber-50 text-amber-900">
-                      {s.statusUjian === 'Belum Ujian' ? '-' : s.totalSkor}
+                      {s.statusUjian === 'Belum Ujian' ? '-' : formatBobot(s.totalSkor)}
                     </td>
                     <td className="p-2 border border-slate-200 font-black bg-indigo-50 text-indigo-900 text-sm">
                       {s.statusUjian === 'Belum Ujian' ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-400 border border-slate-200 inline-block">Belum Ujian</span>
                       ) : (
-                        s.nilaiAkhir
+                        formatBobot(s.nilaiAkhir)
                       )}
                     </td>
                     <td className="p-2 border border-slate-200 text-center font-bold text-emerald-600">
@@ -666,8 +673,8 @@ export default function AnalisisSoalPage() {
                       <td colSpan={3 + soalList.length} className="p-2.5 border border-slate-300 text-right uppercase tracking-wider">
                         JUMLAH NILAI {stats.countPeserta > 0 ? `(${stats.countPeserta} PESERTA)` : ''}
                       </td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.sumJumlah : '-'}</td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.sumNilai : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.sumJumlah) : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.sumNilai) : '-'}</td>
                       <td className="p-2.5 border border-slate-300 text-emerald-700 font-black">{stats.countPeserta > 0 ? stats.countTuntas : '-'}</td>
                       <td className="p-2.5 border border-slate-300 text-rose-700 font-black">{stats.countPeserta > 0 ? stats.countTidakTuntas : '-'}</td>
                     </tr>
@@ -675,8 +682,8 @@ export default function AnalisisSoalPage() {
                       <td colSpan={3 + soalList.length} className="p-2.5 border border-slate-300 text-right uppercase tracking-wider">
                         NILAI TERENDAH
                       </td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.minJumlah : '-'}</td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.minNilai : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.minJumlah) : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.minNilai) : '-'}</td>
                       <td className="p-2.5 border border-slate-300">-</td>
                       <td className="p-2.5 border border-slate-300">-</td>
                     </tr>
@@ -684,8 +691,8 @@ export default function AnalisisSoalPage() {
                       <td colSpan={3 + soalList.length} className="p-2.5 border border-slate-300 text-right uppercase tracking-wider">
                         NILAI TERTINGGI
                       </td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.maxJumlah : '-'}</td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.maxNilai : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.maxJumlah) : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.maxNilai) : '-'}</td>
                       <td className="p-2.5 border border-slate-300">-</td>
                       <td className="p-2.5 border border-slate-300">-</td>
                     </tr>
@@ -693,8 +700,8 @@ export default function AnalisisSoalPage() {
                       <td colSpan={3 + soalList.length} className="p-2.5 border border-slate-300 text-right uppercase tracking-wider">
                         RATA-RATA KELAS
                       </td>
-                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? stats.avgJumlah : '-'}</td>
-                      <td className="p-2.5 border border-slate-300 font-black text-sm">{stats.countPeserta > 0 ? stats.avgNilai : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black">{stats.countPeserta > 0 ? formatBobot(stats.avgJumlah) : '-'}</td>
+                      <td className="p-2.5 border border-slate-300 font-black text-sm">{stats.countPeserta > 0 ? formatBobot(stats.avgNilai) : '-'}</td>
                       <td className="p-2.5 border border-slate-300">-</td>
                       <td className="p-2.5 border border-slate-300">-</td>
                     </tr>
@@ -706,7 +713,7 @@ export default function AnalisisSoalPage() {
                       </td>
                       {itemStats.map((item) => (
                         <td key={item.no} className="p-1.5 border border-slate-300 font-bold">
-                          {item.avgItemScore}
+                          {formatBobot(item.avgItemScore)}
                         </td>
                       ))}
                       <td colSpan={4} className="p-1.5 border border-slate-300 bg-slate-100">-</td>

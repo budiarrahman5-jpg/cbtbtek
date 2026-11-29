@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { normalizeBenarSalahKey, getDefaultBobotByTipe, parseBobot } from '@/lib/soal-helper';
 
 // Helper membersihkan notasi matematika LaTeX ke teks Unicode yang rapi
 function cleanMathNotation(text: string): string {
@@ -277,7 +277,7 @@ Tugas Anda:
       "opsi_d": "Teks opsi D",
       "opsi_e": "Teks opsi E",
       "kunci": "A",
-      "skor_maks": 10
+      "skor_maks": 1
     }
   ]
 }`;
@@ -373,7 +373,7 @@ ${textContent ? `\n--- ISI MATERI / RPP ---\n${textContent.slice(0, 20000)}` : '
         opsi_d,
         opsi_e,
         kunci,
-        skor_maks: Number(q.skor_maks) || (t === 'Essay' ? 20 : 10)
+        skor_maks: parseBobot(q.skor_maks, getDefaultBobotByTipe(t))
       };
     }).filter(q => q.pertanyaan.length >= 3);
 

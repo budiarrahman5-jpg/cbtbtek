@@ -3,7 +3,15 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
+import {
+  normalizeSoalList,
+  isBenarSalahJawabBenar,
+  getSoalBobot,
+  formatBobot,
+  roundBobot,
+  sanitizeBobotInput,
+  parseSkorValue,
+} from '@/lib/soal-helper';
 import { Trophy, Download, Search, Calculator, Sparkles, CheckSquare, Trash2, RefreshCw, Printer, FileText, X, Image as ImageIcon, Upload, CheckCircle2, Clock, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -22,6 +30,7 @@ export default function HasilUjianPage() {
     isOpen: false, data: null, soalList: []
   });
   const [skorManual, setSkorManual] = useState<Record<string, number>>({});
+  const [skorManualInput, setSkorManualInput] = useState<Record<string, string>>({});
   const [isSavingKoreksi, setIsSavingKoreksi] = useState(false);
   const [showKoreksiPaketModal, setShowKoreksiPaketModal] = useState(false);
   const [koreksiAiEngine, setKoreksiAiEngine] = useState<'auto' | 'groq' | 'gemini'>('auto');
@@ -634,6 +643,11 @@ export default function HasilUjianPage() {
             ...prev,
             ...data.skor_per_soal
           }));
+          const nextInputs: Record<string, string> = {};
+          Object.entries(data.skor_per_soal).forEach(([k, v]) => {
+            nextInputs[k] = formatBobot(v);
+          });
+          setSkorManualInput(prev => ({ ...prev, ...nextInputs }));
         }
         if (data.detail_jawaban) {
           setModalKoreksi(prev => ({
@@ -704,11 +718,11 @@ export default function HasilUjianPage() {
         const jawaban = h.detail_jawaban || {};
 
         soalList.forEach((soal: any) => {
-          const bobot = soal.skor_maks || 10;
+          const bobot = getSoalBobot(soal);
           totalSkorMaks += bobot;
           
           if (jawaban[`koreksi_${soal.id}`] !== undefined && jawaban[`koreksi_${soal.id}`] !== '') {
-            totalSkorBenar += Number(jawaban[`koreksi_${soal.id}`]);
+            totalSkorBenar += parseSkorValue(jawaban[`koreksi_${soal.id}`], 0);
             return;
           }
 
@@ -751,14 +765,14 @@ export default function HasilUjianPage() {
           }
           else if (soal.tipe === 'Essay' || soal.tipe === 'Isian') {
              if (jawaban[`koreksi_${soal.id}`] !== undefined) {
-               totalSkorBenar += Number(jawaban[`koreksi_${soal.id}`]);
+               totalSkorBenar += parseSkorValue(jawaban[`koreksi_${soal.id}`], 0);
              } else if (soal.tipe === 'Isian' && soal.kunci && String(jwbSiswa).toLowerCase().trim() === soal.kunci.toLowerCase().trim()) {
                 totalSkorBenar += bobot;
              }
           }
         });
 
-        const skorAkhir = totalSkorMaks > 0 ? Math.round((totalSkorBenar / totalSkorMaks) * 100) : 0;
+        const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
         
         if (h.skor_akhir !== skorAkhir) {
            await supabase.from('hasil').update({ skor_akhir: skorAkhir }).eq('id', h.id);
@@ -787,10 +801,11 @@ export default function HasilUjianPage() {
         
     if (soalData) {
        const sList = normalizeSoalList(soalData.map((s: any) => s.soal));
+       const initialInput: Record<string, string> = {};
        sList.forEach((s: any) => {
-         const bobot = s.skor_maks || 10;
+         const bobot = getSoalBobot(s);
          if (detailJawaban[`koreksi_${s.id}`] !== undefined) {
-           initialSkor[s.id] = Number(detailJawaban[`koreksi_${s.id}`]);
+           initialSkor[s.id] = parseSkorValue(detailJawaban[`koreksi_${s.id}`], 0);
          } else {
            const jwb = detailJawaban[s.id];
            if (!jwb) {
@@ -804,7 +819,7 @@ export default function HasilUjianPage() {
              let benar = 0;
              if (Array.isArray(jwb)) {
                jwb.forEach((j: string) => { if (kunciArr.includes(j)) benar++; });
-               initialSkor[s.id] = kunciArr.length > 0 ? Math.round((benar / kunciArr.length) * bobot) : 0;
+               initialSkor[s.id] = kunciArr.length > 0 ? roundBobot((benar / kunciArr.length) * bobot, 2) : 0;
              } else {
                initialSkor[s.id] = 0;
              }
@@ -817,7 +832,7 @@ export default function HasilUjianPage() {
                    if (kunciAsli.find((k:any) => k.premisId === j.premisId && k.responsId === j.responsId)) benar++;
                  });
                }
-               initialSkor[s.id] = kunciAsli.length > 0 ? Math.round((benar / kunciAsli.length) * bobot) : 0;
+               initialSkor[s.id] = kunciAsli.length > 0 ? roundBobot((benar / kunciAsli.length) * bobot, 2) : 0;
              } catch(e) {
                initialSkor[s.id] = 0;
              }
@@ -827,8 +842,10 @@ export default function HasilUjianPage() {
              initialSkor[s.id] = 0;
            }
          }
+         initialInput[s.id] = formatBobot(initialSkor[s.id]);
        });
        setSkorManual(initialSkor);
+       setSkorManualInput(initialInput);
        setModalKoreksi(prev => ({ ...prev, soalList: sList }));
     }
   };
@@ -847,11 +864,11 @@ export default function HasilUjianPage() {
       let totalSkorMaks = 0;
       
       modalKoreksi.soalList.forEach((soal: any) => {
-        const bobot = soal.skor_maks || 10;
+        const bobot = getSoalBobot(soal);
         totalSkorMaks += bobot;
         
         if (jawaban[`koreksi_${soal.id}`] !== undefined && jawaban[`koreksi_${soal.id}`] !== '') {
-          totalSkorBenar += Number(jawaban[`koreksi_${soal.id}`]);
+          totalSkorBenar += parseSkorValue(jawaban[`koreksi_${soal.id}`], 0);
           return;
         }
 
@@ -899,13 +916,13 @@ export default function HasilUjianPage() {
         }
       });
 
-      const finalSkor = totalSkorMaks > 0 ? Math.round((totalSkorBenar / totalSkorMaks) * 100) : 0;
+      const finalSkor = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
 
       await supabase.from('hasil')
         .update({ skor_akhir: finalSkor, detail_jawaban: jawaban, status_koreksi: 'Selesai' })
         .eq('id', modalKoreksi.data.id);
         
-      alert(`Nilai berhasil disimpan! Skor akhir dikalkulasi menjadi: ${finalSkor}`);
+      alert(`Nilai berhasil disimpan! Skor akhir dikalkulasi menjadi: ${formatBobot(finalSkor)}`);
       setModalKoreksi({ isOpen: false, data: null, soalList: [] });
       fetchHasil();
     } catch (err) {
@@ -1130,7 +1147,7 @@ export default function HasilUjianPage() {
                     <td className="p-3 font-semibold text-blue-800">{h.paket?.nama_paket}</td>
                     <td className="p-3 text-center">
                        <span className={`px-2.5 py-1 rounded font-black ${h.skor_akhir >= kopSettings.kkm ? 'text-green-700 bg-green-100' : 'text-red-700 bg-red-100'}`}>
-                         {h.skor_akhir}
+                         {formatBobot(h.skor_akhir)}
                        </span>
                     </td>
                     <td className="p-3 text-center">
@@ -1276,14 +1293,23 @@ export default function HasilUjianPage() {
                                  <label className="text-xs font-bold text-indigo-400 uppercase tracking-wider">Skor Diperoleh</label>
                                  <div className="flex items-center gap-2">
                                     <input 
-                                      type="number" 
-                                      min="0"
-                                      max={soal.skor_maks || 10}
-                                      value={skorManual[soal.id] ?? 0} 
-                                      onChange={e => setSkorManual(prev => ({...prev, [soal.id]: Number(e.target.value)}))}
-                                      className="border-2 border-indigo-200 rounded-lg px-3 py-2 w-20 font-black text-xl text-center text-indigo-700 focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 transition-all"
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={skorManualInput[soal.id] ?? formatBobot(skorManual[soal.id] ?? 0)}
+                                      onChange={e => {
+                                        const maks = getSoalBobot(soal);
+                                        const raw = sanitizeBobotInput(e.target.value);
+                                        const rawNum = parseSkorValue(raw, 0);
+                                        const clamped = Math.min(maks, rawNum);
+                                        setSkorManualInput(prev => ({
+                                          ...prev,
+                                          [soal.id]: rawNum > maks ? formatBobot(maks) : raw
+                                        }));
+                                        setSkorManual(prev => ({ ...prev, [soal.id]: clamped }));
+                                      }}
+                                      className="border-2 border-indigo-200 rounded-lg px-3 py-2 w-24 font-black text-xl text-center text-indigo-700 focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 transition-all"
                                     />
-                                    <span className="text-slate-400 font-bold text-lg">/ {soal.skor_maks || 10}</span>
+                                    <span className="text-slate-400 font-bold text-lg">/ {formatBobot(getSoalBobot(soal))}</span>
                                  </div>
                               </div>
                            </div>
@@ -1681,7 +1707,7 @@ export default function HasilUjianPage() {
                             <td className="text-left font-bold">{h.users?.nama || '-'}</td>
                             <td className="text-center">{kelasList.find(k => k.id === h.users?.kelas_id)?.nama_kelas || '-'}</td>
                             <td className="text-left">{h.paket?.nama_paket || '-'}</td>
-                            <td className="text-center font-bold">{h.skor_akhir}</td>
+                            <td className="text-center font-bold">{formatBobot(h.skor_akhir)}</td>
                             <td className="text-center">{h.cheat_count > 0 ? `${h.cheat_count}x` : '0'}</td>
                             <td className="text-center">{h.status_koreksi}</td>
                             <td className={`text-center font-bold ${isTuntas ? 'badge-tuntas text-green-700' : 'badge-remidial text-red-600'}`}>

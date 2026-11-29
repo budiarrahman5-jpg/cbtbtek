@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { normalizeSoalList, isBenarSalahJawabBenar, normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { normalizeSoalList, isBenarSalahJawabBenar, normalizeBenarSalahKey, getSoalBobot, formatBobot, roundBobot } from '@/lib/soal-helper';
 import { Laptop, Clock, Grid, ChevronLeft, ChevronRight, ChevronDown, HelpCircle, CheckCircle2, Link2, Lock, Maximize2, ShieldAlert, ShieldCheck, Trophy, Award, Sparkles, AlertTriangle, AlertCircle, Home, Check, ArrowRight, BookOpen, Eye, X, XCircle, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import clsx from 'clsx';
 import 'katex/dist/katex.min.css';
@@ -1651,7 +1651,7 @@ export default function UjianPage() {
     let totalSkorMaks = 0;
 
     soalList.forEach(soal => {
-      const bobot = soal.skor_maks || 10;
+      const bobot = getSoalBobot(soal);
       totalSkorMaks += bobot;
       
       const jwbSiswa = jawaban[soal.id];
@@ -1699,8 +1699,8 @@ export default function UjianPage() {
       }
     });
 
-    // Skala 100
-    const skorAkhir = totalSkorMaks > 0 ? Math.round((totalSkorBenar / totalSkorMaks) * 100) : 0;
+    // Skala 100 (mendukung desimal misal 97,5)
+    const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
     const durasiAwal = (paket.durasi_menit || 60) * 60;
     const waktuDigunakan = Math.max(0, durasiAwal - sisaWaktu);
     const mPakai = Math.floor(waktuDigunakan / 60);
@@ -2394,7 +2394,7 @@ export default function UjianPage() {
                   
                   <div className="flex items-baseline justify-center gap-2">
                     <span className="text-6xl md:text-7xl font-black tracking-tight drop-shadow-md">
-                      {hasilSelesai.skorAkhir}
+                      {formatBobot(hasilSelesai.skorAkhir)}
                     </span>
                     <span className="text-xl md:text-2xl text-indigo-200 font-bold">/ 100</span>
                   </div>
@@ -2676,7 +2676,7 @@ export default function UjianPage() {
                         </span>
                       ) : isBenar ? (
                         <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-black px-3 py-1 rounded-full flex items-center gap-1">
-                          <CheckCircle2 size={14} className="text-emerald-600" /> Benar (+{soal.skor_maks || 10})
+                          <CheckCircle2 size={14} className="text-emerald-600" /> Benar (+{formatBobot(getSoalBobot(soal))})
                         </span>
                       ) : (
                         <span className="bg-rose-50 text-rose-700 border border-rose-200 text-xs font-black px-3 py-1 rounded-full flex items-center gap-1">

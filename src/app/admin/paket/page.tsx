@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalList, normalizeBenarSalahKey } from '@/lib/soal-helper';
+import { normalizeSoalList, normalizeBenarSalahKey, formatBobot, getSoalBobot } from '@/lib/soal-helper';
 import { Package, Plus, Save, Trash2, Eye, X, XCircle, CheckCircle2, Edit2 } from 'lucide-react';
 
 export default function KelolaPaketPage() {
@@ -299,7 +299,7 @@ export default function KelolaPaketPage() {
                         {soal.tipe}
                       </span>
                       <span className="text-xs font-bold text-slate-400">
-                        Bobot: <span className="text-indigo-600">{soal.skor_maks || 10}</span>
+                        Bobot: <span className="text-indigo-600">{formatBobot(getSoalBobot(soal))}</span>
                       </span>
                     </div>
 

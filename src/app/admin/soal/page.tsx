@@ -3,7 +3,15 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalList, normalizeBenarSalahKey } from '@/lib/soal-helper';
+import {
+  normalizeSoalList,
+  normalizeBenarSalahKey,
+  sanitizeBobotInput,
+  parseBobot,
+  formatBobot,
+  getSoalBobot,
+  updateSoalSkorMassal,
+} from '@/lib/soal-helper';
 import { List, Edit, Trash2, Plus, Copy, Eye, X, XCircle, CheckCircle2, Archive, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 
 export default function KelolaSoalPage() {
@@ -115,20 +123,18 @@ export default function KelolaSoalPage() {
       alert('Pilih minimal satu soal!');
       return;
     }
-    if (!skorMassal) {
-      alert('Masukkan nilai skor!');
+    const parsedSkor = parseBobot(skorMassal, NaN);
+    if (!skorMassal || !Number.isFinite(parsedSkor) || parsedSkor <= 0) {
+      alert('Masukkan nilai skor yang valid (contoh: 1 atau 2,5)!');
       return;
     }
 
-    const { error } = await supabase
-      .from('soal')
-      .update({ skor_maks: Number(skorMassal) })
-      .in('id', selectedSoal);
+    const { error } = await updateSoalSkorMassal(selectedSoal, parsedSkor, soal);
 
     if (error) {
-      alert('Gagal update skor massal.');
+      alert('Gagal update skor massal: ' + (error.message || ''));
     } else {
-      alert(`${selectedSoal.length} soal berhasil diupdate skornya menjadi ${skorMassal}!`);
+      alert(`${selectedSoal.length} soal berhasil diupdate skornya menjadi ${formatBobot(parsedSkor)}!`);
       setSkorMassal('');
       setSelectedSoal([]);
       fetchSoal();
@@ -206,9 +212,12 @@ export default function KelolaSoalPage() {
           <div className="h-6 w-px bg-gray-300 mx-2 hidden md:block"></div>
           
           <input 
-            type="number" value={skorMassal} onChange={e=>setSkorMassal(e.target.value)} 
-            placeholder="Skor" min="1"
-            className="w-20 border p-2 rounded outline-none focus:ring-2 focus:ring-blue-500 font-bold"
+            type="text"
+            inputMode="decimal"
+            value={skorMassal}
+            onChange={e => setSkorMassal(sanitizeBobotInput(e.target.value))}
+            placeholder="Skor (2,5)"
+            className="w-24 border p-2 rounded outline-none focus:ring-2 focus:ring-blue-500 font-bold"
           />
           <button 
             onClick={updateSkorMassal}
@@ -333,7 +342,7 @@ export default function KelolaSoalPage() {
                           {kunciBadge}
                         </span>
                       </td>
-                      <td className="p-3 text-center font-black text-gray-700">{s.skor_maks}</td>
+                      <td className="p-3 text-center font-black text-gray-700">{formatBobot(getSoalBobot(s))}</td>
                       <td className="p-3 text-center">
                         <div className="flex items-center justify-center gap-2">
                           <button onClick={() => setPreviewSoal(s)} className="text-indigo-500 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 p-2 rounded transition-colors" title="Pratinjau Soal">
@@ -387,7 +396,7 @@ export default function KelolaSoalPage() {
                     {previewSoal.tipe}
                   </span>
                   <span className="text-xs font-bold text-slate-400">
-                    Bobot: <span className="text-indigo-600">{previewSoal.skor_maks || 10}</span>
+                    Bobot: <span className="text-indigo-600">{formatBobot(getSoalBobot(previewSoal))}</span>
                   </span>
                 </div>
                 <div 

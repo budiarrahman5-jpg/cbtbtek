@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalList, isBenarSalahJawabBenar } from '@/lib/soal-helper';
+import { normalizeSoalList, isBenarSalahJawabBenar, getSoalBobot, roundBobot, formatBobot } from '@/lib/soal-helper';
 import { MonitorPlay, Search, RefreshCw, PowerOff, CheckCircle2, Clock, XCircle, Trash2, MessageSquare, Megaphone, Send, X, AlertTriangle, StopCircle, Plus, Minus, Timer, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -229,7 +229,7 @@ export default function PantauSiswaPage() {
       let hasEssayOrIsian = false;
 
       soalList.forEach((soal: any) => {
-        const bobot = soal.skor_maks || 10;
+        const bobot = getSoalBobot(soal);
         totalSkorMaks += bobot;
 
         if (soal.tipe === 'Essay' || soal.tipe === 'Isian') {
@@ -280,7 +280,7 @@ export default function PantauSiswaPage() {
         }
       });
 
-      const skorAkhir = totalSkorMaks > 0 ? Math.round((totalSkorBenar / totalSkorMaks) * 100) : 0;
+      const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
       const statusKoreksi = hasEssayOrIsian ? 'Menunggu Koreksi' : 'Selesai';
 
       // 3. Simpan / Perbarui Hasil ke tabel 'hasil'
