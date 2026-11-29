@@ -218,7 +218,7 @@ function isIntegerSyntaxError(err: any): boolean {
  * - Skor desimal seperti 2,5 (fallback otomatis via marker gambar_url jika kolom DB masih INTEGER)
  */
 export async function insertSoalRows(rows: Record<string, any>[]) {
-  const prepared = rows.map(r => {
+  const prepared: Record<string, any>[] = rows.map(r => {
     const isBS = r.tipe === 'Benar/Salah';
     const bobot = parseBobot(r.skor_maks, getDefaultBobotByTipe(r.tipe));
     const gambarUrl = buildSoalGambarUrl(isBS, bobot, r.gambar_url);
