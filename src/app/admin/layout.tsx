@@ -200,8 +200,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* Modern Sidebar Tema Biru & Merah Sesuai Logo */}
       <aside 
         className={clsx(
-          "w-[280px] bg-gradient-to-b from-slate-900 via-blue-950 to-slate-950 text-slate-200 flex flex-col shadow-2xl z-50 fixed inset-y-0 left-0 transform transition-transform duration-300 ease-out md:relative md:translate-x-0 border-r border-blue-900/40",
-          isSidebarOpen ? "translate-x-0" : "-translate-x-full"
+          "w-[280px] bg-gradient-to-b from-slate-900 via-blue-950 to-slate-950 text-slate-200 flex-col shadow-2xl z-50 fixed inset-y-0 left-0 transform transition-transform duration-300 ease-out md:relative md:translate-x-0 border-r border-blue-900/40",
+          isSidebarOpen ? "flex translate-x-0" : "hidden md:flex -translate-x-full md:translate-x-0"
         )}
       >
         <button 

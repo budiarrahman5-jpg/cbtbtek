@@ -1845,7 +1845,7 @@ export default function UjianPage() {
       : 'text-sm md:text-base';
 
   return (
-    <div className="flex flex-col h-screen bg-slate-100 font-sans selection:bg-indigo-100 selection:text-indigo-900">
+    <div className="flex flex-col h-screen overflow-x-hidden bg-slate-100 font-sans selection:bg-indigo-100 selection:text-indigo-900">
       <style dangerouslySetInnerHTML={{__html: richTextGlobalStyles}} />
 
       {/* Premium Header */}
@@ -1911,6 +1911,7 @@ export default function UjianPage() {
           </div>
           
           <button 
+            type="button"
             onClick={() => setIsNavOpen(!isNavOpen)} 
             className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-3 md:px-5 py-2 md:py-2.5 rounded-full font-bold shadow-md shadow-indigo-600/20 transition-all active:scale-95 border border-indigo-500"
           >
@@ -2156,69 +2157,81 @@ export default function UjianPage() {
           )}
         </div>
 
-        {/* Sidebar Nav */}
+        {/* Sidebar Nav — hanya di-render saat isNavOpen === true agar aman di semua browser & WebView lama */}
         {isNavOpen && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 transition-opacity" onClick={() => setIsNavOpen(false)} />
-        )}
-        <div className={clsx(
-          "fixed right-0 top-0 h-full w-[280px] md:w-[320px] bg-white border-l border-slate-200 p-5 flex flex-col shadow-2xl z-50 transition-transform duration-300 ease-out transform",
-          isNavOpen ? "translate-x-0" : "translate-x-full"
-        )}>
-          <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-5">
-            <h3 className="font-extrabold text-slate-800 tracking-wide flex items-center gap-2">
-              <Grid size={18} className="text-indigo-500" /> NAVIGASI SOAL
-            </h3>
-            <button onClick={() => setIsNavOpen(false)} className="text-slate-400 hover:text-red-500 bg-slate-50 hover:bg-red-50 p-1.5 rounded-lg transition-colors">
-              <ChevronRight size={20} />
-            </button>
-          </div>
-          
-          <div className="grid grid-cols-5 gap-2.5 flex-grow overflow-y-auto content-start pb-4 pr-1 custom-scrollbar">
-            {soalList.map((soal, i) => {
-              const isCurrent = i === indexSoal;
-              let hasAnswer = false;
-              if (soal.tipe === 'Menjodohkan') {
-                hasAnswer = jawaban[soal.id] && jawaban[soal.id].length > 0;
-              } else if (soal.tipe === 'PG Kompleks') {
-                hasAnswer = jawaban[soal.id] && jawaban[soal.id].length > 0;
-              } else {
-                hasAnswer = jawaban[soal.id] && jawaban[soal.id].trim() !== '';
-              }
-              const isRagu = ragu[soal.id];
-
-              return (
+          <>
+            <div
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 transition-opacity"
+              style={{ backgroundColor: 'rgba(15, 23, 42, 0.45)' }}
+              onClick={() => setIsNavOpen(false)}
+            />
+            <div
+              className="fixed right-0 top-0 bottom-0 h-full w-[280px] md:w-[320px] bg-white border-l border-slate-200 p-5 flex flex-col shadow-2xl z-50"
+            >
+              <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-5">
+                <h3 className="font-extrabold text-slate-800 tracking-wide flex items-center gap-2">
+                  <Grid size={18} className="text-indigo-500" /> NAVIGASI SOAL
+                </h3>
                 <button
-                  key={soal.id}
-                  onClick={() => { setIndexSoal(i); if (window.innerWidth < 768) setIsNavOpen(false); }}
+                  type="button"
+                  onClick={() => setIsNavOpen(false)}
+                  aria-label="Tutup Navigasi Soal"
+                  className="text-slate-500 hover:text-red-500 bg-slate-100 hover:bg-red-50 p-2 rounded-lg transition-colors"
+                >
+                  <ChevronRight size={20} />
+                </button>
+              </div>
+              
+              <div className="grid grid-cols-5 gap-2.5 flex-grow overflow-y-auto content-start pb-4 pr-1 custom-scrollbar">
+                {soalList.map((soal, i) => {
+                  const isCurrent = i === indexSoal;
+                  let hasAnswer = false;
+                  if (soal.tipe === 'Menjodohkan') {
+                    hasAnswer = jawaban[soal.id] && jawaban[soal.id].length > 0;
+                  } else if (soal.tipe === 'PG Kompleks') {
+                    hasAnswer = jawaban[soal.id] && jawaban[soal.id].length > 0;
+                  } else {
+                    hasAnswer = jawaban[soal.id] && jawaban[soal.id].trim() !== '';
+                  }
+                  const isRagu = ragu[soal.id];
+
+                  return (
+                    <button
+                      type="button"
+                      key={soal.id}
+                      onClick={() => { setIndexSoal(i); if (window.innerWidth < 768) setIsNavOpen(false); }}
+                      className={clsx(
+                        "aspect-square rounded-xl font-bold text-sm flex items-center justify-center transition-all duration-200",
+                        isCurrent ? "ring-4 ring-indigo-500/30 border-2 border-indigo-600 z-10" : "hover:scale-105",
+                        isRagu ? "bg-amber-400 text-amber-900 shadow-sm shadow-amber-400/40" 
+                          : hasAnswer ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/40" 
+                          : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                      )}
+                    >
+                      {i + 1}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-5 border-t border-slate-100 mt-auto space-y-4">
+                <button 
+                  type="button"
+                  onClick={() => handleSelesai(false)}
+                  disabled={isSubmitting}
                   className={clsx(
-                    "aspect-square rounded-xl font-bold text-sm flex items-center justify-center transition-all duration-200",
-                    isCurrent ? "ring-4 ring-indigo-500/30 scale-110 z-10" : "hover:scale-105",
-                    isRagu ? "bg-amber-400 text-amber-900 shadow-sm shadow-amber-400/40" 
-                      : hasAnswer ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/40" 
-                      : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                    "w-full py-4 rounded-xl font-bold text-sm tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50",
+                    Object.keys(jawaban).length === soalList.length && !Object.values(ragu).some(Boolean)
+                      ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/30" 
+                      : "bg-slate-800 hover:bg-slate-900 text-white shadow-lg shadow-slate-800/20"
                   )}
                 >
-                  {i + 1}
+                  <CheckCircle2 size={18} /> {isSubmitting ? 'MENYIMPAN...' : 'SELESAI UJIAN'}
                 </button>
-              );
-            })}
-          </div>
-
-          <div className="pt-5 border-t border-slate-100 mt-auto space-y-4">
-            <button 
-              onClick={() => handleSelesai(false)}
-              disabled={isSubmitting}
-              className={clsx(
-                "w-full py-4 rounded-xl font-bold text-sm tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50",
-                Object.keys(jawaban).length === soalList.length && !Object.values(ragu).some(Boolean)
-                  ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/30" 
-                  : "bg-slate-800 hover:bg-slate-900 text-white shadow-lg shadow-slate-800/20"
-              )}
-            >
-              <CheckCircle2 size={18} /> {isSubmitting ? 'MENYIMPAN...' : 'SELESAI UJIAN'}
-            </button>
-          </div>
-        </div>
+              </div>
+            </div>
+          </>
+        )}
       </main>
 
       {/* Modal Buka Blokir Pelanggaran */}
