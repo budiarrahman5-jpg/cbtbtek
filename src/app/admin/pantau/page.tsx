@@ -110,13 +110,6 @@ export default function PantauSiswaPage() {
 
   useEffect(() => {
     fetchData(true, true);
-    
-    // Auto-refresh setiap 60 detik hanya untuk status siswa & hasil (hemat Egress & Log)
-    const intervalId = setInterval(() => {
-      fetchData(false, false);
-    }, 60000);
-    
-    return () => clearInterval(intervalId);
   }, []);
 
   const fetchData = async (showLoading = true, includeStatic = true) => {
@@ -659,7 +652,7 @@ export default function PantauSiswaPage() {
             </div>
           </div>
           <p className="text-sm text-slate-500 font-medium ml-12">
-            Pantau status pengerjaan ujian siswa secara real-time. Data diperbarui otomatis setiap 30 detik.
+            Pantau status pengerjaan ujian siswa. Klik tombol Segarkan Data untuk memperbarui data terbaru.
           </p>
         </div>
 
