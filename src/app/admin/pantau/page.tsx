@@ -109,24 +109,24 @@ export default function PantauSiswaPage() {
   });
 
   useEffect(() => {
-    fetchData();
+    fetchData(true, true);
     
-    // Auto-refresh setiap 30 detik (opsional)
+    // Auto-refresh setiap 60 detik hanya untuk status siswa & hasil (hemat Egress & Log)
     const intervalId = setInterval(() => {
-      fetchData(false);
-    }, 30000);
+      fetchData(false, false);
+    }, 60000);
     
     return () => clearInterval(intervalId);
   }, []);
 
-  const fetchData = async (showLoading = true) => {
+  const fetchData = async (showLoading = true, includeStatic = true) => {
     if (showLoading) setIsLoading(true);
     setIsRefreshing(true);
     
     try {
       let { data } = await supabase
         .from('users')
-        .select('*, kelas(nama_kelas), paket:paket_aktif_id(id, nama_paket, durasi_menit)')
+        .select('id, username, nama, status_login, status_ujian, sisa_waktu, jawaban_sementara, paket_aktif_id, kelas(nama_kelas), paket:paket_aktif_id(id, nama_paket, durasi_menit)')
         .eq('role', 'siswa')
         .order('status_login', { ascending: false }) // Yang online di atas
         .order('nama');
@@ -134,24 +134,26 @@ export default function PantauSiswaPage() {
       data = filterDemoData(data, 'users');
       if (data) setSiswa(data);
 
-      const { data: pData } = await supabase
-        .from('paket')
-        .select('id, nama_paket, durasi_menit, status')
-        .order('created_at', { ascending: false });
-      if (pData) setPaketList(pData);
+      if (includeStatic) {
+        const { data: pData } = await supabase
+          .from('paket')
+          .select('id, nama_paket, durasi_menit, status')
+          .order('created_at', { ascending: false });
+        if (pData) setPaketList(pData);
 
-      const { data: psData } = await supabase
-        .from('paket_soal')
-        .select('paket_id, soal_id');
-      if (psData) {
-        const pMap: Record<string, Set<string>> = {};
-        psData.forEach((ps: any) => {
-          if (!pMap[ps.paket_id]) {
-            pMap[ps.paket_id] = new Set();
-          }
-          pMap[ps.paket_id].add(ps.soal_id);
-        });
-        setSoalPerPaket(pMap);
+        const { data: psData } = await supabase
+          .from('paket_soal')
+          .select('paket_id, soal_id');
+        if (psData) {
+          const pMap: Record<string, Set<string>> = {};
+          psData.forEach((ps: any) => {
+            if (!pMap[ps.paket_id]) {
+              pMap[ps.paket_id] = new Set();
+            }
+            pMap[ps.paket_id].add(ps.soal_id);
+          });
+          setSoalPerPaket(pMap);
+        }
       }
 
       const { data: hData } = await supabase

@@ -1087,6 +1087,7 @@ export default function UjianPage() {
 
     // Cek jika dibuka dalam mode review (?review=1)
     if (typeof window !== 'undefined' && window.location.search.includes('review=1')) {
+      isExamFinishedRef.current = true;
       setIsReviewOpen(true);
       setHasilSelesai({
         isOpen: true,
@@ -1161,7 +1162,7 @@ export default function UjianPage() {
 
   // Listener Pesan Real-time dari Pengawas (Log Individual & Pengaturan Broadcast)
   useEffect(() => {
-    if (!user) return;
+    if (!user || !paket || isReviewOpen || hasilSelesai?.isOpen) return;
 
     const checkProctorMessages = async () => {
       try {
@@ -1173,6 +1174,8 @@ export default function UjianPage() {
           .maybeSingle();
 
         if (uStatus?.status_ujian === 'Selesai' && !isReviewOpen) {
+          isExamFinishedRef.current = true;
+          hasPendingSyncRef.current = false;
           localStorage.removeItem('cbt_paket');
           localStorage.removeItem(`cbt_timer_${user.id}_${paket.id}`);
           localStorage.removeItem(`cbt_cheat_${user.id}_${paket.id}`);
@@ -1205,7 +1208,7 @@ export default function UjianPage() {
         // 1. Cek pesan & perubahan waktu individual dari tabel log
         const { data: logs } = await supabase
           .from('log')
-          .select('*')
+          .select('id, aktivitas, created_at')
           .eq('user_id', user.id)
           .gt('created_at', lastCheckedMessageTime.current)
           .order('created_at', { ascending: false })
@@ -1258,12 +1261,14 @@ export default function UjianPage() {
           }
         }
 
-        // 2. Cek pesan broadcast dari pengaturan
-        const { data: bData } = await supabase
+        // 2 & 3. Cek pesan broadcast dan penambahan/pengurangan waktu massal dalam 1 query
+        const { data: pengBroadcastList } = await supabase
           .from('pengaturan')
-          .select('nilai')
-          .eq('kunci', 'pesan_broadcast')
-          .maybeSingle();
+          .select('kunci, nilai')
+          .in('kunci', ['pesan_broadcast', 'tambah_waktu_massal']);
+
+        const bData = pengBroadcastList?.find((p: any) => p.kunci === 'pesan_broadcast');
+        const massData = pengBroadcastList?.find((p: any) => p.kunci === 'tambah_waktu_massal');
 
         if (bData?.nilai) {
           try {
@@ -1285,13 +1290,6 @@ export default function UjianPage() {
             }
           } catch (e) {}
         }
-
-        // 3. Cek penambahan/pengurangan waktu massal dari pengaturan
-        const { data: massData } = await supabase
-          .from('pengaturan')
-          .select('nilai')
-          .eq('kunci', 'tambah_waktu_massal')
-          .maybeSingle();
 
         if (massData?.nilai) {
           try {
@@ -1327,12 +1325,14 @@ export default function UjianPage() {
       } catch (err) {}
     };
 
-    const interval = setInterval(checkProctorMessages, 5000);
+    const interval = setInterval(checkProctorMessages, 30000);
     return () => clearInterval(interval);
-  }, [user, paket, isReviewOpen]);
+  }, [user, paket, isReviewOpen, hasilSelesai?.isOpen]);
 
   const jawabanRef = useRef<Record<string, any>>(jawaban);
   const sisaWaktuRef = useRef<number>(sisaWaktu);
+  const hasPendingSyncRef = useRef<boolean>(false);
+  const isExamFinishedRef = useRef<boolean>(false);
 
   useEffect(() => {
     jawabanRef.current = jawaban;
@@ -1343,9 +1343,10 @@ export default function UjianPage() {
   }, [sisaWaktu]);
 
   const syncJawabanKeServer = async (latestJawaban: Record<string, any>) => {
-    if (!user || !paket || Object.keys(latestJawaban).length === 0) return;
+    if (!user || !paket || isExamFinishedRef.current || isReviewOpen || Object.keys(latestJawaban).length === 0) return;
+    hasPendingSyncRef.current = false;
     try {
-      await supabase
+      const { error } = await supabase
         .from('users')
         .update({
           jawaban_sementara: latestJawaban,
@@ -1353,46 +1354,63 @@ export default function UjianPage() {
           paket_aktif_id: paket.id
         })
         .eq('id', user.id);
+      if (error) {
+        hasPendingSyncRef.current = true;
+      }
     } catch (err) {
+      hasPendingSyncRef.current = true;
       console.error('Gagal sinkron jawaban sementara:', err);
     }
   };
 
-  // Sinkronisasi otomatis jawaban sementara ke Supabase saat ada perubahan jawaban (Debounced 1 detik)
+  // Sinkronisasi otomatis jawaban sementara ke Supabase saat ada perubahan jawaban (Debounced 3 detik)
   useEffect(() => {
-    if (!user || !paket || Object.keys(jawaban).length === 0) return;
+    if (!user || !paket || !hasPendingSyncRef.current || Object.keys(jawaban).length === 0) return;
 
     const timer = setTimeout(() => {
       syncJawabanKeServer(jawaban);
-    }, 1000);
+    }, 3000);
 
     return () => clearTimeout(timer);
   }, [jawaban, user, paket]);
 
-  // Langsung sinkron ke server saat berpindah nomor soal
+  // Sinkron ke server saat berpindah nomor soal hanya jika ada perubahan jawaban yang belum terkirim
   useEffect(() => {
-    if (!user || !paket || Object.keys(jawabanRef.current).length === 0) return;
+    if (!user || !paket || !hasPendingSyncRef.current || Object.keys(jawabanRef.current).length === 0) return;
     syncJawabanKeServer(jawabanRef.current);
   }, [indexSoal]);
 
-  // Sinkronisasi berkala sisa waktu & jawaban setiap 15 detik (tidak terganggu oleh detik sisa waktu)
+  // Sinkronisasi berkala sisa waktu & jawaban setiap 45 detik
   useEffect(() => {
-    if (!user || !paket) return;
+    if (!user || !paket || isReviewOpen || hasilSelesai?.isOpen) return;
     const interval = setInterval(() => {
       syncJawabanKeServer(jawabanRef.current);
-    }, 15000);
+    }, 45000);
     return () => clearInterval(interval);
-  }, [user, paket]);
+  }, [user, paket, isReviewOpen, hasilSelesai?.isOpen]);
 
-  // Sinkronisasi saat user menutup tab/browser atau reload
+  // Sinkronisasi segera saat siswa menutup tab/browser atau berpindah aplikasi jika ada perubahan tertunda
   useEffect(() => {
     if (!user || !paket) return;
-    const handleBeforeUnload = () => {
-      syncJawabanKeServer(jawabanRef.current);
+    const flushPendingSync = () => {
+      if (hasPendingSyncRef.current && Object.keys(jawabanRef.current).length > 0) {
+        syncJawabanKeServer(jawabanRef.current);
+      }
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [user, paket]);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSync();
+      }
+    };
+    window.addEventListener('beforeunload', flushPendingSync);
+    window.addEventListener('pagehide', flushPendingSync);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingSync);
+      window.removeEventListener('pagehide', flushPendingSync);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user, paket, isReviewOpen]);
 
   const handleChangeFontSize = (size: 'sm' | 'base' | 'lg') => {
     setFontSize(size);
@@ -1580,6 +1598,7 @@ export default function UjianPage() {
   };
 
   const handleJawaban = (idSoal: string, answer: any) => {
+    hasPendingSyncRef.current = true;
     setJawaban(prev => {
       const next = { ...prev, [idSoal]: answer };
       localStorage.setItem(`cbt_jawaban_${user.id}_${paket.id}`, JSON.stringify(next));
@@ -1747,6 +1766,9 @@ export default function UjianPage() {
         console.error('Error simpan hasil ujian:', errHasil);
         throw errHasil;
       }
+
+      isExamFinishedRef.current = true;
+      hasPendingSyncRef.current = false;
 
       await supabase.from('users').update({ 
         status_ujian: 'Selesai', 
