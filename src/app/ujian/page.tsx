@@ -998,7 +998,8 @@ export default function UjianPage() {
     const savedPaket = localStorage.getItem('cbt_paket');
     
     if (!savedUser || !savedPaket) {
-      router.push('/');
+      const loginSource = localStorage.getItem('cbt_login_source');
+      router.push(loginSource === '/tes' ? '/tes' : '/');
       return;
     }
 
@@ -2505,7 +2506,9 @@ export default function UjianPage() {
             {/* Tombol Keluar */}
             <button
               onClick={() => {
-                window.location.href = '/';
+                const loginSource = localStorage.getItem('cbt_login_source');
+                localStorage.removeItem('cbt_user');
+                window.location.href = loginSource === '/tes' ? '/tes' : '/';
               }}
               className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-4 rounded-2xl shadow-lg shadow-slate-800/20 transition active:scale-95 flex items-center justify-center gap-2 text-sm md:text-base tracking-wide"
             >

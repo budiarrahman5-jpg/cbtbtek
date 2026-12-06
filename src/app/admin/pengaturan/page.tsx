@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Settings, Save, ShieldAlert, ShieldCheck, Smartphone, Users, Info, Search, X } from 'lucide-react';
+import { Settings, Save, ShieldAlert, ShieldCheck, Smartphone, Users, Info, Search, X, UserPlus, Edit3, Trash2, Check, Eye, EyeOff } from 'lucide-react';
 import clsx from 'clsx';
 
 export default function PengaturanPage() {
@@ -35,41 +35,244 @@ export default function PengaturanPage() {
   const [searchSiswa, setSearchSiswa] = useState('');
   const [filterKelas, setFilterKelas] = useState('');
 
-  useEffect(() => {
-    const checkAdmin = async () => {
-      const savedUser = localStorage.getItem('cbt_user');
-      if (savedUser) {
-        const u = JSON.parse(savedUser);
-        setIsDemo(u?.username?.startsWith('demo_'));
-        setAdminUser(u);
-        
-        // Fetch current password from DB
-        const { data } = await supabase.from('users').select('username, password').eq('id', u.id).single();
-        if (data) {
-          setNewUsername(data.username);
-          setNewPassword(data.password);
-        }
-      }
-    };
+  // State Pembuatan & Kelola Akun Wali Kelas / Guru Pemantau Kelas
+  const [waliAccounts, setWaliAccounts] = useState<any[]>([]);
+  const [waliMap, setWaliMap] = useState<Record<string, string[]>>({});
+  const [editingWaliId, setEditingWaliId] = useState<string | null>(null);
+  const [waliNama, setWaliNama] = useState('');
+  const [waliUsername, setWaliUsername] = useState('');
+  const [waliPassword, setWaliPassword] = useState('');
+  const [waliSelectedKelasIds, setWaliSelectedKelasIds] = useState<string[]>([]);
+  const [isSavingWali, setIsSavingWali] = useState(false);
+  const [visiblePassIds, setVisiblePassIds] = useState<Record<string, boolean>>({});
 
-    fetchSettings();
-    checkAdmin();
-    fetchSiswaDanKelas();
+  useEffect(() => {
+    const initAll = async () => {
+      const checkAdmin = async () => {
+        const savedUser = localStorage.getItem('cbt_user');
+        if (savedUser) {
+          const u = JSON.parse(savedUser);
+          setIsDemo(u?.username?.startsWith('demo_'));
+          setAdminUser(u);
+          
+          // Fetch current password from DB
+          const { data } = await supabase.from('users').select('username, password').eq('id', u.id).single();
+          if (data) {
+            setNewUsername(data.username);
+            setNewPassword(data.password);
+          }
+        }
+      };
+
+      fetchSettings();
+      await checkAdmin();
+      fetchSiswaDanKelas();
+    };
+    initAll();
   }, []);
 
   const fetchSiswaDanKelas = async () => {
     try {
       const { data: kData } = await supabase.from('kelas').select('*').order('nama_kelas');
-      if (kData) setKelasList(kData);
+      if (kData) {
+        setKelasList(kData.filter((k: any) => !k.nama_kelas?.startsWith('Kelas Demo')));
+      }
 
       const { data: sData } = await supabase
         .from('users')
         .select('id, nama, username, kelas_id, kelas(nama_kelas)')
         .eq('role', 'siswa')
         .order('nama');
-      if (sData) setSiswaList(sData);
+      if (sData) {
+        setSiswaList(sData.filter((s: any) => !s.username?.startsWith('demo_')));
+      }
+
+      await fetchWaliAccounts();
     } catch (err) {
       console.error('Gagal mengambil data siswa/kelas:', err);
+    }
+  };
+
+  const fetchWaliAccounts = async () => {
+    try {
+      const savedUser = localStorage.getItem('cbt_user');
+      const currentAdmin = savedUser ? JSON.parse(savedUser) : null;
+
+      const [{ data: adminRows }, { data: pengWali }] = await Promise.all([
+        supabase
+          .from('users')
+          .select('id, nama, username, password, kelas_id, created_at')
+          .eq('role', 'admin')
+          .order('nama', { ascending: true }),
+        supabase
+          .from('pengaturan')
+          .select('nilai')
+          .eq('kunci', 'akun_wali_kelas')
+          .maybeSingle()
+      ]);
+
+      let parsedMap: Record<string, string[]> = {};
+      if (pengWali?.nilai) {
+        try {
+          parsedMap = JSON.parse(pengWali.nilai) || {};
+        } catch {}
+      }
+      setWaliMap(parsedMap);
+
+      if (adminRows) {
+        const filteredWali = adminRows.filter((u: any) => {
+          if (u.username?.startsWith('demo_admin_')) return false;
+          if (currentAdmin?.id && u.id === currentAdmin.id) return false;
+          return Boolean(u.kelas_id) || (Array.isArray(parsedMap[u.id]) && parsedMap[u.id].length > 0);
+        });
+        setWaliAccounts(filteredWali);
+      }
+    } catch (err) {
+      console.error('Gagal mengambil akun wali kelas:', err);
+    }
+  };
+
+  const resetWaliForm = () => {
+    setEditingWaliId(null);
+    setWaliNama('');
+    setWaliUsername('');
+    setWaliPassword('');
+    setWaliSelectedKelasIds([]);
+  };
+
+  const toggleWaliKelasChoice = (kelasId: string) => {
+    setWaliSelectedKelasIds(prev =>
+      prev.includes(kelasId) ? prev.filter(id => id !== kelasId) : [...prev, kelasId]
+    );
+  };
+
+  const handleEditWali = (acc: any) => {
+    const kIds = Array.isArray(waliMap[acc.id]) && waliMap[acc.id].length > 0
+      ? waliMap[acc.id]
+      : acc.kelas_id ? [acc.kelas_id] : [];
+    setEditingWaliId(acc.id);
+    setWaliNama(acc.nama || '');
+    setWaliUsername(acc.username || '');
+    setWaliPassword(acc.password || '');
+    setWaliSelectedKelasIds(kIds);
+  };
+
+  const handleSaveWaliAccount = async () => {
+    if (isDemo) {
+      alert('Fitur pembuatan akun khusus kelas dinonaktifkan untuk Akun Demo!');
+      return;
+    }
+
+    const cleanNama = waliNama.trim();
+    const cleanUsername = waliUsername.trim();
+    const cleanPassword = waliPassword.trim();
+
+    if (!cleanNama || !cleanUsername || !cleanPassword) {
+      alert('Nama Guru/Wali, Username, dan Password wajib diisi!');
+      return;
+    }
+    if (cleanUsername.toLowerCase().startsWith('demo_')) {
+      alert('Username tidak boleh diawali dengan "demo_".');
+      return;
+    }
+    if (waliSelectedKelasIds.length === 0) {
+      alert('Pilih minimal 1 kelas yang boleh dipantau oleh akun ini!');
+      return;
+    }
+
+    setIsSavingWali(true);
+    try {
+      // Cek duplikasi username
+      const { data: existingUser } = await supabase
+        .from('users')
+        .select('id, username')
+        .ilike('username', cleanUsername)
+        .maybeSingle();
+
+      if (existingUser && existingUser.id !== editingWaliId) {
+        alert(`Username "${cleanUsername}" sudah digunakan! Silakan pilih username lain.`);
+        setIsSavingWali(false);
+        return;
+      }
+
+      let targetUserId = editingWaliId;
+
+      if (editingWaliId) {
+        const { error: updateErr } = await supabase
+          .from('users')
+          .update({
+            nama: cleanNama,
+            username: cleanUsername,
+            password: cleanPassword,
+            kelas_id: waliSelectedKelasIds[0]
+          })
+          .eq('id', editingWaliId);
+
+        if (updateErr) throw updateErr;
+      } else {
+        const { data: insertedUser, error: insertErr } = await supabase
+          .from('users')
+          .insert({
+            nama: cleanNama,
+            username: cleanUsername,
+            password: cleanPassword,
+            role: 'admin',
+            kelas_id: waliSelectedKelasIds[0]
+          })
+          .select('id')
+          .single();
+
+        if (insertErr) throw insertErr;
+        targetUserId = insertedUser.id;
+      }
+
+      if (targetUserId) {
+        const nextMap = { ...waliMap, [targetUserId]: waliSelectedKelasIds };
+        const jsonVal = JSON.stringify(nextMap);
+
+        const { error: pengErr } = await supabase
+          .from('pengaturan')
+          .upsert({ kunci: 'akun_wali_kelas', nilai: jsonVal }, { onConflict: 'kunci' });
+
+        if (pengErr) throw pengErr;
+
+        setWaliMap(nextMap);
+        setSettings(prev => ({ ...prev, akun_wali_kelas: jsonVal }));
+      }
+
+      alert(editingWaliId ? 'Akun khusus kelas berhasil diperbarui!' : 'Akun khusus kelas berhasil dibuat!');
+      resetWaliForm();
+      await fetchWaliAccounts();
+    } catch (err: any) {
+      console.error('Error simpan akun wali:', err);
+      alert('Gagal menyimpan akun: ' + (err?.message || 'Terjadi kesalahan database'));
+    } finally {
+      setIsSavingWali(false);
+    }
+  };
+
+  const handleDeleteWaliAccount = async (acc: any) => {
+    if (isDemo) return;
+    if (!confirm(`Yakin ingin menghapus akun "${acc.nama}" (@${acc.username})?`)) return;
+
+    try {
+      const { error: delErr } = await supabase.from('users').delete().eq('id', acc.id);
+      if (delErr) throw delErr;
+
+      const nextMap = { ...waliMap };
+      delete nextMap[acc.id];
+      const jsonVal = JSON.stringify(nextMap);
+
+      await supabase
+        .from('pengaturan')
+        .upsert({ kunci: 'akun_wali_kelas', nilai: jsonVal }, { onConflict: 'kunci' });
+
+      setWaliMap(nextMap);
+      setSettings(prev => ({ ...prev, akun_wali_kelas: jsonVal }));
+      if (editingWaliId === acc.id) resetWaliForm();
+      await fetchWaliAccounts();
+    } catch (err: any) {
+      alert('Gagal menghapus akun: ' + (err?.message || 'Terjadi kesalahan'));
     }
   };
 
@@ -236,6 +439,194 @@ export default function PengaturanPage() {
         </button>
         {isDemo && (
           <p className="text-rose-500 text-xs font-bold mt-2">*Fitur ini dinonaktifkan untuk Akun Demo.</p>
+        )}
+      </div>
+
+      {/* Pembuatan & Pengelolaan Akun Wali Kelas / Guru Pemantau Kelas */}
+      <div className="bg-indigo-50/50 p-5 rounded-xl border border-indigo-200 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-indigo-950 flex items-center gap-2">
+              <UserPlus size={18} className="text-indigo-600" /> Pembuatan Akun Wali Kelas / Guru Kelas
+            </h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Akun ini hanya dapat melihat murid di kelasnya saja pada menu <strong>Dashboard</strong>, <strong>Pantau Ujian</strong>, <strong>Hasil Ujian (Nilai)</strong>, dan <strong>Analisis Soal</strong>.
+            </p>
+          </div>
+          <span className="self-start sm:self-auto bg-indigo-100 text-indigo-800 text-[11px] font-bold px-3 py-1 rounded-full border border-indigo-200">
+            {waliAccounts.length} Akun Terdaftar
+          </span>
+        </div>
+
+        {/* Form Input / Edit Akun Kelas */}
+        <div className="bg-white p-4 rounded-xl border border-indigo-100 shadow-2xs space-y-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Nama Guru / Wali Kelas</label>
+              <input
+                type="text"
+                placeholder="Contoh: Ibu Siti (Wali VII A)"
+                value={waliNama}
+                onChange={(e) => setWaliNama(e.target.value)}
+                disabled={isDemo || isSavingWali}
+                className="w-full border-2 border-slate-200 p-2.5 rounded-lg focus:border-indigo-500 outline-none text-xs font-bold text-slate-800 disabled:bg-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Username Login</label>
+              <input
+                type="text"
+                placeholder="Contoh: wali7a"
+                value={waliUsername}
+                onChange={(e) => setWaliUsername(e.target.value)}
+                disabled={isDemo || isSavingWali}
+                className="w-full border-2 border-slate-200 p-2.5 rounded-lg focus:border-indigo-500 outline-none text-xs font-bold text-slate-800 disabled:bg-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Password Login</label>
+              <input
+                type="text"
+                placeholder="Masukkan password..."
+                value={waliPassword}
+                onChange={(e) => setWaliPassword(e.target.value)}
+                disabled={isDemo || isSavingWali}
+                className="w-full border-2 border-slate-200 p-2.5 rounded-lg focus:border-indigo-500 outline-none text-xs font-bold text-slate-800 disabled:bg-slate-100"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+              Pilih Kelas yang Dapat Dilihat & Dipantau <span className="text-rose-500">*</span>
+            </label>
+            {kelasList.length === 0 ? (
+              <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 p-2.5 rounded-lg font-medium">
+                Belum ada kelas yang dibuat. Silakan tambahkan kelas terlebih dahulu di menu <strong>Kelola Siswa & Kelas</strong>.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {kelasList.map((k) => {
+                  const isChecked = waliSelectedKelasIds.includes(k.id);
+                  return (
+                    <button
+                      key={k.id}
+                      type="button"
+                      disabled={isDemo || isSavingWali}
+                      onClick={() => toggleWaliKelasChoice(k.id)}
+                      className={clsx(
+                        "px-3 py-1.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer",
+                        isChecked
+                          ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/60"
+                      )}
+                    >
+                      {isChecked && <Check size={13} />}
+                      <span>{k.nama_kelas}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="text-[11px] text-slate-500 mt-1.5">
+              Klik satu kelas untuk Wali Kelas, atau klik beberapa kelas jika guru mengampu lebih dari satu kelas.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handleSaveWaliAccount}
+              disabled={isDemo || isSavingWali || kelasList.length === 0}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 px-4 py-2.5 rounded-lg font-bold text-xs flex items-center gap-2 transition-all shadow-sm active:scale-95"
+            >
+              <UserPlus size={15} />
+              <span>{isSavingWali ? 'Menyimpan...' : editingWaliId ? 'Simpan Perubahan Akun' : 'Buat Akun Kelas'}</span>
+            </button>
+            {editingWaliId && (
+              <button
+                type="button"
+                onClick={resetWaliForm}
+                disabled={isSavingWali}
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2.5 rounded-lg font-bold text-xs transition-all"
+              >
+                Batal Edit
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Daftar Akun Kelas yang Sudah Dibuat */}
+        {waliAccounts.length > 0 && (
+          <div className="bg-white rounded-xl border border-indigo-100 overflow-hidden">
+            <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 text-xs font-bold text-indigo-950">
+              Daftar Akun Wali Kelas / Guru Aktif
+            </div>
+            <div className="divide-y divide-slate-100">
+              {waliAccounts.map((acc) => {
+                const kIds = Array.isArray(waliMap[acc.id]) && waliMap[acc.id].length > 0
+                  ? waliMap[acc.id]
+                  : acc.kelas_id ? [acc.kelas_id] : [];
+                const namaKelasList = kIds
+                  .map((id: string) => kelasList.find(k => k.id === id)?.nama_kelas)
+                  .filter(Boolean);
+                const showPass = Boolean(visiblePassIds[acc.id]);
+
+                return (
+                  <div key={acc.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm text-slate-800">{acc.nama}</span>
+                        <span className="font-mono text-xs font-semibold bg-slate-100 text-slate-600 px-2 py-0.5 rounded border border-slate-200">
+                          @{acc.username}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setVisiblePassIds(prev => ({ ...prev, [acc.id]: !prev[acc.id] }))}
+                          className="inline-flex items-center gap-1 font-mono text-xs bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded hover:bg-amber-100 transition"
+                          title="Klik untuk melihat/menyembunyikan password"
+                        >
+                          <span>{showPass ? acc.password : '••••••'}</span>
+                          {showPass ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-slate-500">Akses Kelas:</span>
+                        {namaKelasList.length > 0 ? (
+                          namaKelasList.map((nk: string) => (
+                            <span key={nk} className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                              {nk}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[11px] text-rose-500 font-semibold">Kelas belum diatur</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-center">
+                      <button
+                        type="button"
+                        onClick={() => handleEditWali(acc)}
+                        disabled={isDemo}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-600 hover:text-white transition flex items-center gap-1"
+                      >
+                        <Edit3 size={13} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteWaliAccount(acc)}
+                        disabled={isDemo}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition flex items-center gap-1"
+                      >
+                        <Trash2 size={13} /> Hapus
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
       </div>
 

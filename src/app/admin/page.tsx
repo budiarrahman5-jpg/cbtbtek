@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { filterDemoData } from '@/lib/demo-filter';
+import { filterDemoData, getWaliKelasInfo } from '@/lib/demo-filter';
 import { Users, CheckCircle, TrendingUp, AlertTriangle, RefreshCw, Activity, ArrowUpCircle, ArrowDownCircle, Save, Shield } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, 
@@ -24,6 +24,7 @@ export default function AdminDashboard() {
   const [distribusiData, setDistribusiData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [waliLabel, setWaliLabel] = useState('');
   
   useEffect(() => {
     fetchStats();
@@ -33,11 +34,32 @@ export default function AdminDashboard() {
     setIsLoading(true);
     setIsRefreshing(true);
     try {
+      const { isWaliKelas, allowedKelasIds } = getWaliKelasInfo();
+
+      if (isWaliKelas && allowedKelasIds.length > 0) {
+        const { data: kRows } = await supabase
+          .from('kelas')
+          .select('id, nama_kelas')
+          .in('id', allowedKelasIds)
+          .order('nama_kelas');
+        if (kRows && kRows.length > 0) {
+          setWaliLabel(kRows.map((k: any) => k.nama_kelas).join(', '));
+        }
+      } else {
+        setWaliLabel('');
+      }
+
       // Ambil total user (peserta) dan status online
-      let { data: dataPeserta } = await supabase
+      let pesertaQuery = supabase
         .from('users')
-        .select('id, status_login, username') // Add username to select
+        .select('id, status_login, username, kelas_id')
         .eq('role', 'siswa');
+
+      if (isWaliKelas && allowedKelasIds.length > 0) {
+        pesertaQuery = pesertaQuery.in('kelas_id', allowedKelasIds);
+      }
+
+      let { data: dataPeserta } = await pesertaQuery;
       
       dataPeserta = filterDemoData(dataPeserta, 'users');
       
@@ -45,9 +67,15 @@ export default function AdminDashboard() {
       const countOnline = dataPeserta?.filter(u => u.status_login === '1').length || 0;
 
       // Ambil hasil ujian
-      let { data: hasilData } = await supabase
+      let hasilQuery = supabase
         .from('hasil')
-        .select('skor_akhir, cheat_count, users(username, kelas(nama_kelas))'); // Add username to users relation
+        .select('skor_akhir, cheat_count, users!inner(username, kelas_id, kelas(nama_kelas))');
+
+      if (isWaliKelas && allowedKelasIds.length > 0) {
+        hasilQuery = hasilQuery.in('users.kelas_id', allowedKelasIds);
+      }
+
+      let { data: hasilData } = await hasilQuery;
 
       hasilData = filterDemoData(hasilData, 'hasil');
 
@@ -135,8 +163,17 @@ export default function AdminDashboard() {
       {/* Header & Segarkan */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-800">Ringkasan Eksekutif</h1>
-          <p className="text-sm text-slate-500 font-medium mt-1">Pantau performa ujian secara *real-time*.</p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-extrabold text-slate-800">Ringkasan Eksekutif</h1>
+            {waliLabel && (
+              <span className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-3 py-1 rounded-full text-xs font-bold">
+                Khusus Kelas: {waliLabel}
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-slate-500 font-medium mt-1">
+            {waliLabel ? `Pantau performa ujian murid kelas ${waliLabel} secara real-time.` : 'Pantau performa ujian secara real-time.'}
+          </p>
         </div>
         <button 
           onClick={fetchStats}

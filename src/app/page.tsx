@@ -120,7 +120,40 @@ export default function Home() {
         console.warn('Gagal mencatat status_login/log:', e);
       }
 
-      localStorage.setItem('cbt_user', JSON.stringify(data));
+      let sessionUser: any = data;
+
+      if (roleUser === 'admin' && !data.username?.startsWith('demo_admin_')) {
+        let allowedKelasIds: string[] = [];
+        try {
+          const { data: waliPeng } = await supabase
+            .from('pengaturan')
+            .select('nilai')
+            .eq('kunci', 'akun_wali_kelas')
+            .maybeSingle();
+
+          if (waliPeng?.nilai) {
+            const waliMap = JSON.parse(waliPeng.nilai);
+            if (Array.isArray(waliMap?.[data.id]) && waliMap[data.id].length > 0) {
+              allowedKelasIds = waliMap[data.id];
+            }
+          }
+        } catch (e) {
+          console.warn('Gagal memuat konfigurasi wali kelas:', e);
+        }
+
+        if (allowedKelasIds.length === 0 && data.kelas_id) {
+          allowedKelasIds = [data.kelas_id];
+        }
+
+        sessionUser = {
+          ...data,
+          is_wali_kelas: allowedKelasIds.length > 0,
+          allowed_kelas_ids: allowedKelasIds,
+        };
+      }
+
+      localStorage.setItem('cbt_user', JSON.stringify(sessionUser));
+      localStorage.setItem('cbt_login_source', '/');
       
       if (roleUser === 'admin') {
         router.push('/admin');

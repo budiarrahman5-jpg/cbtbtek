@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
-import { filterDemoData } from '@/lib/demo-filter';
+import { filterDemoData, getWaliKelasInfo } from '@/lib/demo-filter';
 import { normalizeSoalList, isBenarSalahJawabBenar, getSoalBobot, roundBobot, formatBobot } from '@/lib/soal-helper';
 import { MonitorPlay, Search, RefreshCw, PowerOff, CheckCircle2, Clock, XCircle, Trash2, MessageSquare, Megaphone, Send, X, AlertTriangle, StopCircle, Plus, Minus, Timer, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
@@ -21,6 +21,9 @@ const DAFTAR_STIKER = [
 
 export default function PantauSiswaPage() {
   const [siswa, setSiswa] = useState<any[]>([]);
+  const [kelasList, setKelasList] = useState<any[]>([]);
+  const [selectedKelas, setSelectedKelas] = useState('ALL');
+  const [isWaliScope, setIsWaliScope] = useState(false);
   const [paketList, setPaketList] = useState<any[]>([]);
   const [soalPerPaket, setSoalPerPaket] = useState<Record<string, Set<string>>>({});
   const [hasilUserIds, setHasilUserIds] = useState<Set<string>>(new Set());
@@ -117,17 +120,38 @@ export default function PantauSiswaPage() {
     setIsRefreshing(true);
     
     try {
-      let { data } = await supabase
+      const { isWaliKelas, allowedKelasIds } = getWaliKelasInfo();
+      setIsWaliScope(isWaliKelas);
+
+      let userQuery = supabase
         .from('users')
-        .select('id, username, nama, status_login, status_ujian, sisa_waktu, jawaban_sementara, paket_aktif_id, kelas(nama_kelas), paket:paket_aktif_id(id, nama_paket, durasi_menit)')
+        .select('id, username, nama, kelas_id, status_login, status_ujian, sisa_waktu, jawaban_sementara, paket_aktif_id, kelas(nama_kelas), paket:paket_aktif_id(id, nama_paket, durasi_menit)')
         .eq('role', 'siswa')
         .order('status_login', { ascending: false }) // Yang online di atas
         .order('nama');
+
+      if (isWaliKelas && allowedKelasIds.length > 0) {
+        userQuery = userQuery.in('kelas_id', allowedKelasIds);
+      }
+
+      let { data } = await userQuery;
         
       data = filterDemoData(data, 'users');
       if (data) setSiswa(data);
 
       if (includeStatic) {
+        let { data: kData } = await supabase
+          .from('kelas')
+          .select('id, nama_kelas')
+          .order('nama_kelas', { ascending: true });
+        kData = filterDemoData(kData, 'kelas');
+        if (kData) {
+          setKelasList(kData);
+          if (isWaliKelas && kData.length === 1) {
+            setSelectedKelas(kData[0].id);
+          }
+        }
+
         const { data: pData } = await supabase
           .from('paket')
           .select('id, nama_paket, durasi_menit, status')
@@ -164,7 +188,8 @@ export default function PantauSiswaPage() {
   };
 
   const handleResetMassalSiswaTanpaHasil = async () => {
-    const targetSiswa = siswa.filter(s => s.status_ujian === 'Selesai' && !hasilUserIds.has(s.id));
+    const scopedList = selectedKelas === 'ALL' ? siswa : siswa.filter(s => s.kelas_id === selectedKelas);
+    const targetSiswa = scopedList.filter(s => s.status_ujian === 'Selesai' && !hasilUserIds.has(s.id));
     if (targetSiswa.length === 0) return;
 
     if (!confirm(`Terdapat ${targetSiswa.length} siswa berstatus 'Selesai' tetapi hasil ujiannya tidak ada di database. Yakin ingin mereset status ujian mereka ke 'Belum Ujian' agar siswa dapat mengikuti ujian kembali?`)) {
@@ -476,6 +501,21 @@ export default function PantauSiswaPage() {
         });
         if (error) throw error;
         alert(`Teguran & animasi stiker berhasil dikirim ke layar ${modalPesan.targetSiswa.nama}!`);
+      } else if (isWaliScope) {
+        // Akun Wali Kelas / Guru: kirim pengumuman hanya ke murid di kelasnya yang sedang aktif ujian
+        const targetKelasSiswa = siswa.filter(s => s.status_login === '1' || s.status_ujian === 'Mengerjakan Ujian');
+        if (targetKelasSiswa.length === 0) {
+          alert('Belum ada siswa kelas Anda yang sedang aktif ujian saat ini.');
+          setIsSendingPesan(false);
+          return;
+        }
+        const logPayloads = targetKelasSiswa.map(s => ({
+          user_id: s.id,
+          aktivitas: `PESAN_PENGAWAS:::${payload}`
+        }));
+        const { error } = await supabase.from('log').insert(logPayloads);
+        if (error) throw error;
+        alert(`Pengumuman berhasil disiarkan ke ${targetKelasSiswa.length} peserta ujian di kelas Anda!`);
       } else {
         // Kirim broadcast pengumuman & stiker ke seluruh peserta via pengaturan
         const { error } = await supabase.from('pengaturan').upsert({
@@ -569,17 +609,19 @@ export default function PantauSiswaPage() {
         });
       }
 
-      // 3. Upsert ke tabel pengaturan untuk sinkronisasi massal real-time
-      await supabase.from('pengaturan').upsert({
-        kunci: 'tambah_waktu_massal',
-        nilai: JSON.stringify({
-          id: Date.now(),
-          paket_id: modalWaktuMassal.paketId,
-          delta_detik: deltaDetik,
-          alasan: modalWaktuMassal.alasan.trim() || 'Penyesuaian Massal Proktor',
-          waktu: new Date().toISOString()
-        })
-      }, { onConflict: 'kunci' });
+      // 3. Upsert ke tabel pengaturan untuk sinkronisasi massal real-time (khusus Admin Utama agar tidak mengenai kelas lain)
+      if (!isWaliScope) {
+        await supabase.from('pengaturan').upsert({
+          kunci: 'tambah_waktu_massal',
+          nilai: JSON.stringify({
+            id: Date.now(),
+            paket_id: modalWaktuMassal.paketId,
+            delta_detik: deltaDetik,
+            alasan: modalWaktuMassal.alasan.trim() || 'Penyesuaian Massal Proktor',
+            waktu: new Date().toISOString()
+          })
+        }, { onConflict: 'kunci' });
+      }
 
       setModalWaktuMassal({ isOpen: false, paketId: 'SEMUA', tipeAksi: 'tambah', menit: 10, alasan: '', isProcessing: false });
       await fetchData(false);
@@ -591,20 +633,24 @@ export default function PantauSiswaPage() {
     }
   };
 
-  const filteredSiswa = siswa.filter(s => 
+  const kelasScopedSiswa = selectedKelas === 'ALL'
+    ? siswa
+    : siswa.filter(s => s.kelas_id === selectedKelas);
+
+  const filteredSiswa = kelasScopedSiswa.filter(s => 
     s.nama?.toLowerCase().includes(search.toLowerCase()) || 
     s.username?.toLowerCase().includes(search.toLowerCase()) ||
     s.kelas?.nama_kelas?.toLowerCase().includes(search.toLowerCase())
   );
 
   const stats = {
-    total: siswa.length,
-    online: siswa.filter(s => s.status_login === '1').length,
-    selesai: siswa.filter(s => s.status_ujian === 'Selesai').length,
-    belumMulai: siswa.filter(s => s.status_ujian !== 'Selesai' && s.status_login !== '1').length,
+    total: kelasScopedSiswa.length,
+    online: kelasScopedSiswa.filter(s => s.status_login === '1').length,
+    selesai: kelasScopedSiswa.filter(s => s.status_ujian === 'Selesai').length,
+    belumMulai: kelasScopedSiswa.filter(s => s.status_ujian !== 'Selesai' && s.status_login !== '1').length,
   };
 
-  const siswaTanpaHasil = siswa.filter(s => s.status_ujian === 'Selesai' && !hasilUserIds.has(s.id));
+  const siswaTanpaHasil = kelasScopedSiswa.filter(s => s.status_ujian === 'Selesai' && !hasilUserIds.has(s.id));
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -701,15 +747,29 @@ export default function PantauSiswaPage() {
       <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 overflow-hidden flex flex-col min-h-[500px]">
         <div className="p-5 md:p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50/50">
           <h3 className="text-lg font-bold text-slate-800">Status Peserta Ujian</h3>
-          <div className="relative w-full sm:w-80">
-            <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-slate-400" size={18} />
-            <input 
-              type="text" 
-              placeholder="Cari siswa atau kelas..." 
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-11 pr-4 py-3 w-full border-2 border-slate-200 rounded-xl focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none font-medium text-sm transition-all"
-            />
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
+            <select
+              value={selectedKelas}
+              onChange={(e) => setSelectedKelas(e.target.value)}
+              className="px-3.5 py-3 border-2 border-slate-200 rounded-xl bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none font-bold text-sm text-slate-700 cursor-pointer"
+            >
+              {(!isWaliScope || kelasList.length > 1) && (
+                <option value="ALL">{isWaliScope ? '-- Semua Kelas Saya --' : '-- Semua Kelas --'}</option>
+              )}
+              {kelasList.map(k => (
+                <option key={k.id} value={k.id}>{k.nama_kelas}</option>
+              ))}
+            </select>
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-slate-400" size={18} />
+              <input 
+                type="text" 
+                placeholder="Cari nama siswa..." 
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-11 pr-4 py-3 w-full border-2 border-slate-200 rounded-xl focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none font-medium text-sm transition-all bg-white"
+              />
+            </div>
           </div>
         </div>
 

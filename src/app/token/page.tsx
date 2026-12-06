@@ -71,7 +71,8 @@ export default function TokenPage() {
 
     const savedUser = localStorage.getItem('cbt_user');
     if (!savedUser) {
-      router.push('/');
+      const loginSource = localStorage.getItem('cbt_login_source');
+      router.push(loginSource === '/tes' ? '/tes' : '/');
       return;
     }
     
@@ -283,8 +284,9 @@ export default function TokenPage() {
   const handleLogout = async () => {
     if (user) {
       await supabase.from('users').update({ status_login: '0' }).eq('id', user.id);
+      const loginSource = localStorage.getItem('cbt_login_source');
       localStorage.removeItem('cbt_user');
-      router.push('/');
+      router.push(loginSource === '/tes' ? '/tes' : '/');
     }
   };
 

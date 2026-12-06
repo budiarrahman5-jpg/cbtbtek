@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { filterDemoData } from '@/lib/demo-filter';
+import { filterDemoData, getWaliKelasInfo } from '@/lib/demo-filter';
 import {
   normalizeSoalList,
   isBenarSalahJawabBenar,
@@ -22,6 +22,7 @@ export default function HasilUjianPage() {
   
   const [selectedPaket, setSelectedPaket] = useState('ALL');
   const [selectedKelas, setSelectedKelas] = useState('ALL');
+  const [isWaliScope, setIsWaliScope] = useState(false);
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isAILoading, setIsAILoading] = useState(false);
@@ -437,13 +438,21 @@ export default function HasilUjianPage() {
   }, [selectedPaket, selectedKelas]);
 
   const fetchFilters = async () => {
+    const { isWaliKelas } = getWaliKelasInfo();
+    setIsWaliScope(isWaliKelas);
+
     let { data: p } = await supabase.from('paket').select('*');
     p = filterDemoData(p, 'paket');
     if (p) setPaketList(p);
     
-    let { data: k } = await supabase.from('kelas').select('*');
+    let { data: k } = await supabase.from('kelas').select('*').order('nama_kelas');
     k = filterDemoData(k, 'kelas');
-    if (k) setKelasList(k);
+    if (k) {
+      setKelasList(k);
+      if (isWaliKelas && k.length === 1 && selectedKelas === 'ALL') {
+        setSelectedKelas(k[0].id);
+      }
+    }
 
     const { data: pengData } = await supabase.from('pengaturan').select('*');
     if (pengData) {
@@ -459,12 +468,18 @@ export default function HasilUjianPage() {
 
   const fetchHasil = async () => {
     setIsLoading(true);
+    const { isWaliKelas, allowedKelasIds } = getWaliKelasInfo();
+
     let query = supabase
       .from('hasil')
-      .select('*, users!inner(nama, kelas_id), paket(nama_paket)');
+      .select('*, users!inner(nama, username, kelas_id), paket(nama_paket)');
 
     if (selectedPaket !== 'ALL') query = query.eq('paket_id', selectedPaket);
-    if (selectedKelas !== 'ALL') query = query.eq('users.kelas_id', selectedKelas);
+    if (selectedKelas !== 'ALL') {
+      query = query.eq('users.kelas_id', selectedKelas);
+    } else if (isWaliKelas && allowedKelasIds.length > 0) {
+      query = query.in('users.kelas_id', allowedKelasIds);
+    }
 
     let { data } = await query;
     data = filterDemoData(data, 'hasil');
@@ -589,9 +604,15 @@ export default function HasilUjianPage() {
     setShowKoreksiPaketModal(false);
     try {
       const body: any = { paket_id: selectedPaket, provider: engine };
-      // Jika ada siswa yang dipilih, kirim ID mereka saja
+      // Jika ada siswa yang dipilih, kirim ID mereka saja; jika Akun Wali Kelas tanpa seleksi, batasi hanya pada murid kelasnya
       if (selectedHasilIds.length > 0) {
         body.hasil_ids = selectedHasilIds;
+      } else if (isWaliScope) {
+        if (filteredHasil.length === 0) {
+          setIsAILoading(false);
+          return alert('Tidak ada data hasil siswa di kelas Anda untuk dikoreksi.');
+        }
+        body.hasil_ids = filteredHasil.map(h => h.id);
       }
 
       const res = await fetch('/api/gemini/grade', {
@@ -1021,7 +1042,9 @@ export default function HasilUjianPage() {
             value={selectedKelas} onChange={e=>setSelectedKelas(e.target.value)}
             className="border p-2 rounded bg-gray-50 focus:ring-2 focus:ring-blue-500 outline-none font-semibold"
           >
-            <option value="ALL">-- Semua Kelas --</option>
+            {(!isWaliScope || kelasList.length > 1) && (
+              <option value="ALL">{isWaliScope ? '-- Semua Kelas Saya --' : '-- Semua Kelas --'}</option>
+            )}
             {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama_kelas}</option>)}
           </select>
 

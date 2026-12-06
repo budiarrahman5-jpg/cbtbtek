@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
-import { filterDemoData } from '@/lib/demo-filter';
+import { filterDemoData, getWaliKelasInfo } from '@/lib/demo-filter';
 import {
   normalizeSoalList,
   isBenarSalahJawabBenar,
@@ -13,13 +13,14 @@ import {
 } from '@/lib/soal-helper';
 import { PieChart, Search, Printer, FileSpreadsheet, Check, X, Download, ArrowUpDown, Users, CheckCircle2, Clock } from 'lucide-react';
 import clsx from 'clsx';
-import * as XLSX from 'xlsx';
+import { downloadStyledXlsx } from '@/lib/styled-xlsx';
 
 export default function AnalisisSoalPage() {
   const [paketList, setPaketList] = useState<any[]>([]);
   const [kelasList, setKelasList] = useState<any[]>([]);
   const [selectedPaket, setSelectedPaket] = useState('');
   const [selectedKelas, setSelectedKelas] = useState('ALL');
+  const [isWaliScope, setIsWaliScope] = useState(false);
   const [kkm, setKkm] = useState(75);
   const [isLoading, setIsLoading] = useState(false);
   const [soalList, setSoalList] = useState<any[]>([]);
@@ -43,13 +44,21 @@ export default function AnalisisSoalPage() {
   }, []);
 
   const fetchInit = async () => {
+    const { isWaliKelas } = getWaliKelasInfo();
+    setIsWaliScope(isWaliKelas);
+
     let { data: pData } = await supabase.from('paket').select('*').order('nama_paket');
     pData = filterDemoData(pData, 'paket');
     if (pData) setPaketList(pData);
 
     let { data: kData } = await supabase.from('kelas').select('*').order('nama_kelas');
     kData = filterDemoData(kData, 'kelas');
-    if (kData) setKelasList(kData);
+    if (kData) {
+      setKelasList(kData);
+      if (isWaliKelas && kData.length === 1) {
+        setSelectedKelas(kData[0].id);
+      }
+    }
 
     const { data: pengData } = await supabase.from('pengaturan').select('nilai').eq('kunci', 'nilai_kkm').maybeSingle();
     if (pengData?.nilai) {
@@ -125,6 +134,8 @@ export default function AnalisisSoalPage() {
 
     const totalBobotMaks = rawSoal.reduce((sum: number, s: any) => sum + getSoalBobot(s), 0) || 100;
 
+    const { isWaliKelas, allowedKelasIds } = getWaliKelasInfo();
+
     // 2. Ambil data seluruh siswa yang terdaftar di kelas yang dipilih
     let userQuery = supabase
       .from('users')
@@ -134,6 +145,8 @@ export default function AnalisisSoalPage() {
 
     if (selectedKelas !== 'ALL') {
       userQuery = userQuery.eq('kelas_id', selectedKelas);
+    } else if (isWaliKelas && allowedKelasIds.length > 0) {
+      userQuery = userQuery.in('kelas_id', allowedKelasIds);
     }
 
     let { data: allSiswa } = await userQuery;
@@ -374,34 +387,531 @@ export default function AnalisisSoalPage() {
   const handleDownloadExcel = () => {
     if (processedData.length === 0) return alert('Tidak ada data analisis untuk diunduh.');
 
-    const dataToExport = processedData.map((s, i) => {
-      const row: Record<string, any> = {
-        'No': i + 1,
-        'Nama Siswa': s.nama,
-        'Kelas': s.kelas,
-        'Status Ujian': s.statusUjian
+    const qCount = soalList.length;
+    const totalCols = 3 + qCount + 4; // No, Nama Siswa, Kelas, [1..qCount], Jml, Nilai, Tuntas, Tidak
+
+    const namaKelasLabel = selectedKelas !== 'ALL'
+      ? kelasList.find(k => k.id === selectedKelas)?.nama_kelas || 'Semua Kelas'
+      : (isWaliScope ? 'Semua Kelas Saya' : 'Semua Kelas');
+    const namaPaketLabel = selectedPaket
+      ? paketList.find(p => p.id === selectedPaket)?.nama_paket || 'Paket Ujian'
+      : 'Paket Ujian';
+
+    const thinBorder = {
+      top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+      bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
+      left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+      right: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    };
+
+    const headerBorder = {
+      top: { style: 'thin', color: { rgb: '312E81' } },
+      bottom: { style: 'thin', color: { rgb: '312E81' } },
+      left: { style: 'thin', color: { rgb: '4338CA' } },
+      right: { style: 'thin', color: { rgb: '4338CA' } },
+    };
+
+    const summaryBorder = {
+      top: { style: 'thin', color: { rgb: '94A3B8' } },
+      bottom: { style: 'thin', color: { rgb: '94A3B8' } },
+      left: { style: 'thin', color: { rgb: '94A3B8' } },
+      right: { style: 'thin', color: { rgb: '94A3B8' } },
+    };
+
+    const makeCell = (
+      v: any,
+      opts: {
+        t?: 's' | 'n';
+        bold?: boolean;
+        italic?: boolean;
+        sz?: number;
+        color?: string;
+        bg?: string;
+        align?: 'left' | 'center' | 'right';
+        border?: any;
+        numFmt?: string;
+      } = {}
+    ) => {
+      const isNum = opts.t === 'n' || (typeof v === 'number' && !Number.isNaN(v));
+      const cell: any = {
+        v: v ?? '',
+        t: isNum ? 'n' : 's',
+        s: {
+          font: {
+            name: 'Calibri',
+            sz: opts.sz ?? 9,
+            bold: Boolean(opts.bold),
+            italic: Boolean(opts.italic),
+            color: { rgb: opts.color || '1E293B' },
+          },
+          alignment: {
+            horizontal: opts.align || 'center',
+            vertical: 'center',
+            wrapText: false,
+          },
+        },
       };
+      if (opts.bg) {
+        cell.s.fill = { patternType: 'solid', fgColor: { rgb: opts.bg } };
+      }
+      if (opts.border) {
+        cell.s.border = opts.border;
+      }
+      if (opts.numFmt) {
+        cell.z = opts.numFmt;
+      }
+      return cell;
+    };
 
-      soalList.forEach((soal, sIdx) => {
-        row[`Soal ${sIdx + 1}`] = s.statusUjian === 'Belum Ujian' ? '-' : s.scores[sIdx];
-      });
+    const aoa: any[][] = [];
+    const merges: any[] = [];
+    const rowHeights: any[] = [];
 
-      row['Jumlah Skor'] = s.statusUjian === 'Belum Ujian' ? '-' : s.totalSkor;
-      row['Nilai Akhir'] = s.statusUjian === 'Belum Ujian' ? '-' : s.nilaiAkhir;
-      row['Status Ketuntasan'] = s.statusUjian === 'Belum Ujian' ? 'Belum Ujian' : (s.isTuntas ? 'Tuntas' : 'Tidak Tuntas');
+    // Baris 0: Judul Utama
+    const titleRow = Array.from({ length: totalCols }, (_, idx) =>
+      makeCell(idx === 0 ? 'LAPORAN ANALISIS BUTIR SOAL (MATRIKS)' : '', {
+        bold: true,
+        sz: 11,
+        color: '0F172A',
+        align: 'center',
+      })
+    );
+    aoa.push(titleRow);
+    merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
+    rowHeights.push({ hpt: 18 });
 
-      return row;
+    // Baris 1: Subjudul Informasi Paket & Kelas
+    const subInfo = `Paket: ${namaPaketLabel}  |  Kelas: ${namaKelasLabel}  |  KKM: ${kkm}  |  Peserta: ${stats?.countPeserta || 0}/${stats?.totalSiswa || processedData.length} Siswa  |  Total Soal: ${qCount}`;
+    const subRow = Array.from({ length: totalCols }, (_, idx) =>
+      makeCell(idx === 0 ? subInfo : '', {
+        sz: 8.5,
+        color: '475569',
+        align: 'center',
+      })
+    );
+    aoa.push(subRow);
+    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
+    rowHeights.push({ hpt: 15 });
+
+    // Baris 2 & 3: Header Tabel 2 Tingkat
+    const hdrTop: any[] = [];
+    const hdrBot: any[] = [];
+
+    const pushMergedVerticalHeader = (colIdx: number, label: string, bg = '1E1B4B', color = 'FFFFFF') => {
+      hdrTop[colIdx] = makeCell(label, { bold: true, sz: 8.5, color, bg, align: 'center', border: headerBorder });
+      hdrBot[colIdx] = makeCell('', { bold: true, sz: 8.5, color, bg, align: 'center', border: headerBorder });
+      merges.push({ s: { r: 2, c: colIdx }, e: { r: 3, c: colIdx } });
+    };
+
+    pushMergedVerticalHeader(0, 'No');
+    pushMergedVerticalHeader(1, 'Nama Siswa');
+    pushMergedVerticalHeader(2, 'Kelas');
+
+    if (qCount > 0) {
+      for (let i = 0; i < qCount; i++) {
+        hdrTop[3 + i] = makeCell(i === 0 ? 'NOMOR SOAL' : '', {
+          bold: true,
+          sz: 8,
+          color: 'FFFFFF',
+          bg: '312E81',
+          align: 'center',
+          border: headerBorder,
+        });
+        hdrBot[3 + i] = makeCell(i + 1, {
+          t: 'n',
+          bold: true,
+          sz: 8.5,
+          color: 'FFFFFF',
+          bg: '1E1B4B',
+          align: 'center',
+          border: headerBorder,
+        });
+      }
+      if (qCount > 1) {
+        merges.push({ s: { r: 2, c: 3 }, e: { r: 2, c: 3 + qCount - 1 } });
+      }
+    }
+
+    pushMergedVerticalHeader(3 + qCount, 'Jml', '1E1B4B');
+    pushMergedVerticalHeader(4 + qCount, 'Nilai', '1E1B4B');
+    pushMergedVerticalHeader(5 + qCount, 'Tuntas', '064E3B', 'ECFDF5');
+    pushMergedVerticalHeader(6 + qCount, 'Tidak', '881337', 'FFF1F2');
+
+    aoa.push(hdrTop, hdrBot);
+    rowHeights.push({ hpt: 14.5 }, { hpt: 14.5 });
+
+    // Baris Data Siswa
+    processedData.forEach((s, idx) => {
+      const belum = s.statusUjian === 'Belum Ujian';
+      const row: any[] = [];
+
+      row.push(
+        makeCell(idx + 1, {
+          t: 'n',
+          bold: true,
+          sz: 8.5,
+          color: '475569',
+          bg: 'F8FAFC',
+          align: 'center',
+          border: thinBorder,
+        })
+      );
+
+      row.push(
+        makeCell(s.nama || '-', {
+          bold: !belum,
+          sz: 8.5,
+          color: belum ? '94A3B8' : '0F172A',
+          bg: belum ? 'F8FAFC' : 'FFFFFF',
+          align: 'left',
+          border: thinBorder,
+        })
+      );
+
+      row.push(
+        makeCell(s.kelas || '-', {
+          sz: 8.5,
+          color: belum ? '94A3B8' : '334155',
+          bg: belum ? 'F8FAFC' : 'FFFFFF',
+          align: 'center',
+          border: thinBorder,
+        })
+      );
+
+      for (let qIdx = 0; qIdx < qCount; qIdx++) {
+        const sc = s.scores[qIdx] ?? 0;
+        if (belum) {
+          row.push(
+            makeCell('-', {
+              sz: 8,
+              color: 'CBD5E1',
+              bg: 'F8FAFC',
+              align: 'center',
+              border: thinBorder,
+            })
+          );
+        } else {
+          const isHigh = sc > 0;
+          row.push(
+            makeCell(sc, {
+              t: 'n',
+              bold: isHigh,
+              sz: 8.5,
+              color: isHigh ? '3730A3' : '94A3B8',
+              bg: isHigh ? 'EEF2FF' : 'FFFFFF',
+              align: 'center',
+              border: thinBorder,
+            })
+          );
+        }
+      }
+
+      // Jumlah Skor
+      row.push(
+        belum
+          ? makeCell('-', { sz: 8.5, color: '94A3B8', bg: 'F8FAFC', align: 'center', border: thinBorder })
+          : makeCell(s.totalSkor, { t: 'n', bold: true, sz: 8.5, color: '78350F', bg: 'FEF3C7', align: 'center', border: thinBorder })
+      );
+
+      // Nilai Akhir
+      row.push(
+        belum
+          ? makeCell('Belum', { sz: 8, italic: true, color: '94A3B8', bg: 'F8FAFC', align: 'center', border: thinBorder })
+          : makeCell(s.nilaiAkhir, { t: 'n', bold: true, sz: 9, color: '1E1B4B', bg: 'E0E7FF', align: 'center', border: thinBorder })
+      );
+
+      // Tuntas
+      row.push(
+        belum
+          ? makeCell('-', { sz: 8.5, color: 'CBD5E1', bg: 'F8FAFC', align: 'center', border: thinBorder })
+          : makeCell(s.isTuntas ? '✓' : '-', {
+              bold: s.isTuntas,
+              sz: 9,
+              color: s.isTuntas ? '047857' : 'CBD5E1',
+              bg: s.isTuntas ? 'ECFDF5' : 'FFFFFF',
+              align: 'center',
+              border: thinBorder,
+            })
+      );
+
+      // Tidak Tuntas
+      row.push(
+        belum
+          ? makeCell('-', { sz: 8.5, color: 'CBD5E1', bg: 'F8FAFC', align: 'center', border: thinBorder })
+          : makeCell(!s.isTuntas ? '✗' : '-', {
+              bold: !s.isTuntas,
+              sz: 9,
+              color: !s.isTuntas ? 'BE123C' : 'CBD5E1',
+              bg: !s.isTuntas ? 'FFF1F2' : 'FFFFFF',
+              align: 'center',
+              border: thinBorder,
+            })
+      );
+
+      aoa.push(row);
+      rowHeights.push({ hpt: 14 });
     });
 
-    const worksheet = XLSX.utils.json_to_sheet(dataToExport);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Analisis Matriks");
+    // Baris Ringkasan Statistik Bawah
+    if (stats) {
+      const addSummaryRow = (
+        label: string,
+        valJml: any,
+        valNilai: any,
+        valTuntas: any,
+        valTidak: any,
+        bg = 'F1F5F9',
+        textColor = '1E293B'
+      ) => {
+        const rIdx = aoa.length;
+        const r: any[] = [];
+        const spanEnd = 2 + qCount;
+        for (let c = 0; c <= spanEnd; c++) {
+          r.push(
+            makeCell(c === 0 ? label : '', {
+              bold: true,
+              sz: 8.5,
+              color: textColor,
+              bg,
+              align: 'right',
+              border: summaryBorder,
+            })
+          );
+        }
+        merges.push({ s: { r: rIdx, c: 0 }, e: { r: rIdx, c: spanEnd } });
+
+        r.push(
+          makeCell(valJml, {
+            t: typeof valJml === 'number' ? 'n' : 's',
+            bold: true,
+            sz: 8.5,
+            color: textColor,
+            bg,
+            align: 'center',
+            border: summaryBorder,
+          })
+        );
+        r.push(
+          makeCell(valNilai, {
+            t: typeof valNilai === 'number' ? 'n' : 's',
+            bold: true,
+            sz: 8.5,
+            color: textColor,
+            bg,
+            align: 'center',
+            border: summaryBorder,
+          })
+        );
+        r.push(
+          makeCell(valTuntas, {
+            t: typeof valTuntas === 'number' ? 'n' : 's',
+            bold: true,
+            sz: 8.5,
+            color: typeof valTuntas === 'number' ? '047857' : textColor,
+            bg,
+            align: 'center',
+            border: summaryBorder,
+          })
+        );
+        r.push(
+          makeCell(valTidak, {
+            t: typeof valTidak === 'number' ? 'n' : 's',
+            bold: true,
+            sz: 8.5,
+            color: typeof valTidak === 'number' ? 'BE123C' : textColor,
+            bg,
+            align: 'center',
+            border: summaryBorder,
+          })
+        );
+
+        aoa.push(r);
+        rowHeights.push({ hpt: 14.5 });
+      };
+
+      const hasP = stats.countPeserta > 0;
+      addSummaryRow(
+        `JUMLAH NILAI${hasP ? ` (${stats.countPeserta} PESERTA)` : ''}`,
+        hasP ? stats.sumJumlah : '-',
+        hasP ? stats.sumNilai : '-',
+        hasP ? stats.countTuntas : '-',
+        hasP ? stats.countTidakTuntas : '-'
+      );
+      addSummaryRow('NILAI TERENDAH', hasP ? stats.minJumlah : '-', hasP ? stats.minNilai : '-', '-', '-');
+      addSummaryRow('NILAI TERTINGGI', hasP ? stats.maxJumlah : '-', hasP ? stats.maxNilai : '-', '-', '-');
+      addSummaryRow('RATA-RATA KELAS', hasP ? stats.avgJumlah : '-', hasP ? stats.avgNilai : '-', '-', '-', 'EEF2FF', '1E1B4B');
+
+      // Baris Analisis Butir Soal (Rata-rata Skor, Kesukaran, Daya Pembeda)
+      if (itemStats.length > 0) {
+        const shortKesukaran = (lbl: string) => {
+          if (lbl === 'Mudah') return { code: 'Mdh', bg: 'DCFCE7', color: '065F46' };
+          if (lbl === 'Sedang') return { code: 'Sdg', bg: 'FEF3C7', color: '92400E' };
+          if (lbl === 'Sukar') return { code: 'Skr', bg: 'FFE4E6', color: '9F1239' };
+          return { code: '-', bg: 'F8FAFC', color: '94A3B8' };
+        };
+
+        const shortDayaBeda = (lbl: string) => {
+          if (lbl === 'Sangat Baik') return { code: 'SB', bg: 'DCFCE7', color: '065F46' };
+          if (lbl === 'Baik') return { code: 'B', bg: 'DBEAFE', color: '1E40AF' };
+          if (lbl === 'Cukup') return { code: 'C', bg: 'FEF3C7', color: '92400E' };
+          if (lbl === 'Jelek') return { code: 'J', bg: 'FFE4E6', color: '9F1239' };
+          return { code: '-', bg: 'F8FAFC', color: '94A3B8' };
+        };
+
+        // 1. Rata-rata Skor Soal
+        const rAvgIdx = aoa.length;
+        const rAvg: any[] = [
+          makeCell('RATA-RATA SKOR SOAL', { bold: true, sz: 8, color: '1E293B', bg: 'E2E8F0', align: 'left', border: summaryBorder }),
+          makeCell('', { bg: 'E2E8F0', border: summaryBorder }),
+          makeCell('', { bg: 'E2E8F0', border: summaryBorder }),
+        ];
+        merges.push({ s: { r: rAvgIdx, c: 0 }, e: { r: rAvgIdx, c: 2 } });
+        itemStats.forEach((it) => {
+          rAvg.push(
+            makeCell(hasP ? it.avgItemScore : '-', {
+              t: hasP ? 'n' : 's',
+              bold: true,
+              sz: 8,
+              color: '1E293B',
+              bg: 'E2E8F0',
+              align: 'center',
+              border: summaryBorder,
+            })
+          );
+        });
+        for (let k = 0; k < 4; k++) {
+          rAvg.push(makeCell(k === 0 ? '-' : '', { sz: 8, color: '94A3B8', bg: 'F1F5F9', align: 'center', border: summaryBorder }));
+        }
+        merges.push({ s: { r: rAvgIdx, c: 3 + qCount }, e: { r: rAvgIdx, c: totalCols - 1 } });
+        aoa.push(rAvg);
+        rowHeights.push({ hpt: 14 });
+
+        // 2. Tingkat Kesukaran (P)
+        const rPIdx = aoa.length;
+        const rP: any[] = [
+          makeCell('TINGKAT KESUKARAN (P)', { bold: true, sz: 8, color: '4C1D95', bg: 'F3E8FF', align: 'left', border: summaryBorder }),
+          makeCell('', { bg: 'F3E8FF', border: summaryBorder }),
+          makeCell('', { bg: 'F3E8FF', border: summaryBorder }),
+        ];
+        merges.push({ s: { r: rPIdx, c: 0 }, e: { r: rPIdx, c: 2 } });
+        itemStats.forEach((it) => {
+          const st = shortKesukaran(it.kesukaranLabel);
+          rP.push(
+            makeCell(st.code, {
+              bold: true,
+              sz: 7.5,
+              color: st.color,
+              bg: st.bg,
+              align: 'center',
+              border: summaryBorder,
+            })
+          );
+        });
+        for (let k = 0; k < 4; k++) {
+          rP.push(makeCell(k === 0 ? '-' : '', { sz: 8, color: '94A3B8', bg: 'F1F5F9', align: 'center', border: summaryBorder }));
+        }
+        merges.push({ s: { r: rPIdx, c: 3 + qCount }, e: { r: rPIdx, c: totalCols - 1 } });
+        aoa.push(rP);
+        rowHeights.push({ hpt: 14 });
+
+        // 3. Daya Pembeda (D)
+        const rDIdx = aoa.length;
+        const rD: any[] = [
+          makeCell('DAYA PEMBEDA (D)', { bold: true, sz: 8, color: '134E4A', bg: 'CCFBF1', align: 'left', border: summaryBorder }),
+          makeCell('', { bg: 'CCFBF1', border: summaryBorder }),
+          makeCell('', { bg: 'CCFBF1', border: summaryBorder }),
+        ];
+        merges.push({ s: { r: rDIdx, c: 0 }, e: { r: rDIdx, c: 2 } });
+        itemStats.forEach((it) => {
+          const st = shortDayaBeda(it.dayaBedaLabel);
+          rD.push(
+            makeCell(st.code, {
+              bold: true,
+              sz: 7.5,
+              color: st.color,
+              bg: st.bg,
+              align: 'center',
+              border: summaryBorder,
+            })
+          );
+        });
+        for (let k = 0; k < 4; k++) {
+          rD.push(makeCell(k === 0 ? '-' : '', { sz: 8, color: '94A3B8', bg: 'F1F5F9', align: 'center', border: summaryBorder }));
+        }
+        merges.push({ s: { r: rDIdx, c: 3 + qCount }, e: { r: rDIdx, c: totalCols - 1 } });
+        aoa.push(rD);
+        rowHeights.push({ hpt: 14 });
+
+        // Baris Keterangan Singkatan
+        const rKetIdx = aoa.length;
+        const ketText = 'Keterangan: Kesukaran (Mdh = Mudah, Sdg = Sedang, Skr = Sukar)  |  Daya Pembeda (SB = Sangat Baik, B = Baik, C = Cukup, J = Jelek)';
+        const rKet = Array.from({ length: totalCols }, (_, idx) =>
+          makeCell(idx === 0 ? ketText : '', {
+            italic: true,
+            sz: 8,
+            color: '64748B',
+            align: 'left',
+          })
+        );
+        aoa.push(rKet);
+        merges.push({ s: { r: rKetIdx, c: 0 }, e: { r: rKetIdx, c: totalCols - 1 } });
+        rowHeights.push({ hpt: 14 });
+      }
+    }
+
+    // Hitung Lebar Kolom Kecil & Presisi Menyesuaikan Angka / Huruf (Font 8.5pt - 9pt)
+    const maxNoDigits = String(processedData.length).length;
+    const maxNamaChars = processedData.reduce((m, s) => Math.max(m, (s.nama || '').length), 10);
+    const maxKelasChars = processedData.reduce((m, s) => Math.max(m, (s.kelas || '').length), 5);
+    const maxJmlChars = processedData.reduce(
+      (m, s) => Math.max(m, formatBobot(s.totalSkor).length),
+      stats ? formatBobot(stats.sumJumlah).length : 3
+    );
+    const maxNilaiChars = processedData.reduce(
+      (m, s) => Math.max(m, s.statusUjian === 'Belum Ujian' ? 5 : formatBobot(s.nilaiAkhir).length),
+      stats ? formatBobot(stats.sumNilai).length : 5
+    );
+
+    const cols: Array<{ wch: number }> = [
+      { wch: Number(Math.max(3.4, maxNoDigits + 1.4).toFixed(2)) }, // No (kecil mengikuti digit angka)
+      { wch: Number(Math.min(28, Math.max(14, Math.ceil(maxNamaChars * 0.78) + 2)).toFixed(2)) }, // Nama Siswa (pas mengikuti huruf)
+      { wch: Number(Math.min(12, Math.max(5.5, Math.ceil(maxKelasChars * 0.82) + 1.5)).toFixed(2)) }, // Kelas
+    ];
+
+    for (let qIdx = 0; qIdx < qCount; qIdx++) {
+      let maxQ = Math.max(String(qIdx + 1).length, 3);
+      processedData.forEach((s) => {
+        if (s.statusUjian !== 'Belum Ujian') {
+          const len = formatBobot(s.scores[qIdx] ?? 0).length;
+          if (len > maxQ) maxQ = len;
+        }
+      });
+      if (itemStats[qIdx]) {
+        const avgLen = formatBobot(itemStats[qIdx].avgItemScore).length;
+        if (avgLen > maxQ) maxQ = avgLen;
+      }
+      cols.push({ wch: Number(Math.max(3.6, maxQ * 0.85 + 1.2).toFixed(2)) }); // Kolom soal ekstra kecil mengikuti angka
+    }
+
+    cols.push(
+      { wch: Number(Math.max(5.0, maxJmlChars * 0.85 + 1.5).toFixed(2)) },   // Jml
+      { wch: Number(Math.max(5.2, maxNilaiChars * 0.85 + 1.5).toFixed(2)) }, // Nilai
+      { wch: 5.5 },                                                          // Tuntas
+      { wch: 5.2 }                                                           // Tidak
+    );
 
     const namaKelas = selectedKelas !== 'ALL' ? kelasList.find(k => k.id === selectedKelas)?.nama_kelas || 'Semua_Kelas' : 'Semua_Kelas';
     const namaPaket = selectedPaket ? paketList.find(p => p.id === selectedPaket)?.nama_paket || 'Paket' : 'Paket';
     const fileName = `Analisis_Soal_${namaKelas}_${namaPaket}.xlsx`.replace(/\s+/g, '_');
 
-    XLSX.writeFile(workbook, fileName);
+    downloadStyledXlsx(fileName, {
+      sheetName: 'Analisis Matriks',
+      aoa,
+      cols,
+      rows: rowHeights,
+      merges,
+      landscape: true,
+    });
   };
 
   const handlePrint = () => {
@@ -489,7 +999,9 @@ export default function AnalisisSoalPage() {
             value={selectedKelas} onChange={e=>setSelectedKelas(e.target.value)}
             className="flex-1 sm:flex-none border-2 border-slate-200 p-2.5 rounded-xl bg-white font-bold text-slate-700 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 transition-all cursor-pointer"
           >
-            <option value="ALL">-- Semua Kelas --</option>
+            {(!isWaliScope || kelasList.length > 1) && (
+              <option value="ALL">{isWaliScope ? '-- Semua Kelas Saya --' : '-- Semua Kelas --'}</option>
+            )}
             {kelasList.map(k => <option key={k.id} value={k.id}>{k.nama_kelas}</option>)}
           </select>
 

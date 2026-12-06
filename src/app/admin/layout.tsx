@@ -19,6 +19,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [unreadCount, setUnreadCount] = useState(0);
   const [appName, setAppName] = useState('CBT B-TEK');
   const [appLogo, setAppLogo] = useState('/logo.png');
+  const [waliKelasNames, setWaliKelasNames] = useState<string[]>([]);
+  const [isCheckingAccess, setIsCheckingAccess] = useState(true);
+
+  const WALI_ALLOWED_PATHS = ['/admin', '/admin/pantau', '/admin/hasil', '/admin/analisis'];
 
   const updateFavicon = (url: string) => {
     if (typeof document === 'undefined') return;
@@ -80,13 +84,78 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
     
     const parsedUser = JSON.parse(savedUser);
-    if (parsedUser.role.toLowerCase() !== 'admin') {
+    if (parsedUser.role?.toLowerCase() !== 'admin') {
       router.push('/token');
       return;
     }
     
     setUser(parsedUser);
+
+    // Verifikasi & sinkronisasi status Akun Wali Kelas / Guru Kelas dari database
+    const verifyRoleScope = async () => {
+      try {
+        if (!parsedUser.username?.startsWith('demo_admin_')) {
+          const [{ data: dbUser }, { data: waliPeng }, { data: allKelas }] = await Promise.all([
+            supabase.from('users').select('id, nama, username, role, kelas_id').eq('id', parsedUser.id).maybeSingle(),
+            supabase.from('pengaturan').select('nilai').eq('kunci', 'akun_wali_kelas').maybeSingle(),
+            supabase.from('kelas').select('id, nama_kelas').order('nama_kelas')
+          ]);
+
+          let allowedIds: string[] = [];
+          if (waliPeng?.nilai) {
+            try {
+              const map = JSON.parse(waliPeng.nilai);
+              if (Array.isArray(map?.[parsedUser.id]) && map[parsedUser.id].length > 0) {
+                allowedIds = map[parsedUser.id];
+              }
+            } catch {}
+          }
+          const effectiveKelasId = dbUser ? dbUser.kelas_id : parsedUser.kelas_id;
+          if (allowedIds.length === 0 && effectiveKelasId) {
+            allowedIds = [effectiveKelasId];
+          }
+
+          const isWali = allowedIds.length > 0;
+          const updatedUser = {
+            ...parsedUser,
+            ...(dbUser || {}),
+            is_wali_kelas: isWali,
+            allowed_kelas_ids: allowedIds,
+          };
+          localStorage.setItem('cbt_user', JSON.stringify(updatedUser));
+          setUser(updatedUser);
+
+          if (isWali && allKelas) {
+            const names = allKelas
+              .filter((k: any) => allowedIds.includes(k.id))
+              .map((k: any) => k.nama_kelas);
+            setWaliKelasNames(names);
+          } else {
+            setWaliKelasNames([]);
+          }
+        }
+      } catch (e) {
+        console.warn('Gagal menyinkronkan cakupan kelas:', e);
+      } finally {
+        setIsCheckingAccess(false);
+      }
+    };
+
+    verifyRoleScope();
   }, [router]);
+
+  const isWaliKelas = Boolean(
+    user &&
+    !user.username?.startsWith('demo_admin_') &&
+    ((Array.isArray(user.allowed_kelas_ids) && user.allowed_kelas_ids.length > 0) || user.is_wali_kelas || user.kelas_id)
+  );
+
+  useEffect(() => {
+    if (!user) return;
+    if (isWaliKelas && !WALI_ALLOWED_PATHS.includes(pathname)) {
+      router.replace('/admin');
+    }
+  }, [user, isWaliKelas, pathname, router]);
 
   const handleLogout = async () => {
     if (user) {
@@ -169,12 +238,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       }
     };
 
-    if (user && !isDemoMode) {
+    if (user && !isDemoMode && !isWaliKelas) {
       syncNotifikasi();
     }
-  }, [user]);
+  }, [user, isWaliKelas]);
 
-  const navItems = [
+  const allNavItems = [
     { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
     { name: 'Pantau Ujian', path: '/admin/pantau', icon: MonitorPlay },
     { name: 'Kelola Siswa & Kelas', path: '/admin/siswa', icon: Users },
@@ -186,6 +255,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'Analisis Soal', path: '/admin/analisis', icon: PieChart },
     { name: 'Pengaturan', path: '/admin/pengaturan', icon: Settings },
   ];
+
+  const navItems = isWaliKelas
+    ? allNavItems.filter(item => WALI_ALLOWED_PATHS.includes(item.path))
+    : allNavItems;
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-800 font-sans selection:bg-blue-100 selection:text-blue-900">
@@ -225,7 +298,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <h1 className="text-base font-extrabold text-white tracking-wide truncate" title={appName}>{appName}</h1>
             <p className="text-[11px] text-blue-200 font-semibold tracking-wider flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
-              Admin Control Panel
+              {isWaliKelas ? 'Panel Wali / Guru Kelas' : 'Admin Control Panel'}
             </p>
           </div>
         </div>
@@ -272,7 +345,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <div className="p-3.5 border-t border-blue-900/40 bg-black/20">
           <button onClick={handleLogout} className="flex items-center gap-3 px-3 py-2.5 w-full text-left rounded-xl font-bold text-red-400 hover:bg-red-500/15 hover:text-red-300 transition-all group text-sm">
             <LogOut size={19} className="group-hover:-translate-x-1 transition-transform" /> 
-            <span>Logout Admin</span>
+            <span>{isWaliKelas ? 'Logout Akun Kelas' : 'Logout Admin'}</span>
           </button>
         </div>
       </aside>
@@ -302,13 +375,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 DEMO MODE
               </span>
             )}
+
+            {isWaliKelas && waliKelasNames.length > 0 && (
+              <span className="hidden md:inline-flex bg-indigo-50 text-indigo-700 border border-indigo-200 px-3 py-1 rounded-full text-xs font-bold">
+                Kelas: {waliKelasNames.join(', ')}
+              </span>
+            )}
             
-            <Link href="/admin/notifikasi" className="relative p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-full transition-colors mr-2 sm:mr-4">
-              <Bell size={22} />
-              {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 border-2 border-white rounded-full animate-pulse"></span>
-              )}
-            </Link>
+            {!isWaliKelas && (
+              <Link href="/admin/notifikasi" className="relative p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-full transition-colors mr-2 sm:mr-4">
+                <Bell size={22} />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 border-2 border-white rounded-full animate-pulse"></span>
+                )}
+              </Link>
+            )}
 
             <div className="hidden sm:flex flex-col items-end mr-2">
               <span className="text-sm font-bold text-slate-800">{user?.nama || 'Administrator'}</span>
@@ -325,7 +406,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         {/* Dynamic Page Content */}
         <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 custom-scrollbar bg-slate-50" id="mainContent">
           <div className="max-w-7xl mx-auto">
-            {children}
+            {!user || (isCheckingAccess && !WALI_ALLOWED_PATHS.includes(pathname)) || (isWaliKelas && !WALI_ALLOWED_PATHS.includes(pathname)) ? (
+              <div className="p-12 text-center font-bold text-slate-400 animate-pulse">Memeriksa hak akses...</div>
+            ) : (
+              children
+            )}
           </div>
         </div>
       </main>
