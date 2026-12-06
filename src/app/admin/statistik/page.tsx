@@ -21,11 +21,27 @@ import {
   FileSpreadsheet,
   Timer,
   BookOpen,
+  Sparkles,
+  Info,
+  X,
 } from 'lucide-react';
 import clsx from 'clsx';
 
 type MainMode = 'per_paket' | 'lintas_paket';
 type DetailTab = 'belum' | 'remedial' | 'ranking' | 'evaluasi';
+
+interface AiAnalysisResult {
+  ringkasan: string;
+  prioritas_siswa: Array<{
+    nama: string;
+    tingkat: string;
+    jumlah_belum: number;
+    daftar_paket: string[];
+    catatan: string;
+  }>;
+  rekomendasi: string[];
+  pesan_wa: string;
+}
 
 export default function StatistikPage() {
   const [mainMode, setMainMode] = useState<MainMode>('per_paket');
@@ -39,23 +55,31 @@ export default function StatistikPage() {
   const [isWaliScope, setIsWaliScope] = useState(false);
 
   const [isInitLoading, setIsInitLoading] = useState(true);
-  const [isLoadingData, setIsLoadingData] = useState(false);
+  const [isLoadingKelasData, setIsLoadingKelasData] = useState(false);
 
-  // Data Mode 1: Per Paket & Kelas
+  // Data Terpusat untuk 1 Kelas Terpilih (Siswa & Seluruh Hasil Ujian Kelas Ini)
   const [siswaKelas, setSiswaKelas] = useState<any[]>([]);
-  const [hasilPaketMap, setHasilPaketMap] = useState<Record<string, any>>({});
+  const [kelasHasilMap, setKelasHasilMap] = useState<Record<string, Record<string, any>>>({});
 
-  // Data Mode 2: Lintas Paket (Semua Mapel dalam 1 Kelas)
-  const [onlyPaketAktif, setOnlyPaketAktif] = useState(true);
+  // Filter Mode 2: Lintas Paket (Semua Mapel dalam 1 Kelas)
+  const [excludeArchived, setExcludeArchived] = useState(true);
+  const [hideBelumTerlaksana, setHideBelumTerlaksana] = useState(true);
   const [onlyTunggakan, setOnlyTunggakan] = useState(false);
-  const [matrixSiswa, setMatrixSiswa] = useState<any[]>([]);
-  const [matrixHasilMap, setMatrixHasilMap] = useState<Record<string, Record<string, any>>>({});
 
   // Filter internal sub-tab
   const [searchSiswa, setSearchSiswa] = useState('');
   const [remedialFilter, setRemedialFilter] = useState<'remedial' | 'tuntas' | 'semua'>('remedial');
   const [evaluasiFilter, setEvaluasiFilter] = useState<'catatan' | 'semua'>('catatan');
   const [copiedKey, setCopiedKey] = useState('');
+
+  // State Modal & Hasil AI Analisis Siswa Belum Selesai
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [aiScope, setAiScope] = useState<'semua_terlaksana' | 'paket_aktif'>('semua_terlaksana');
+  const [aiEngine, setAiEngine] = useState<'auto' | 'groq' | 'gemini'>('auto');
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiProviderUsed, setAiProviderUsed] = useState('');
+  const [aiResult, setAiResult] = useState<AiAnalysisResult | null>(null);
 
   const reqCounterRef = useRef(0);
 
@@ -103,29 +127,27 @@ export default function StatistikPage() {
     }
   };
 
-  // Fetch otomatis saat filter berubah
+  // Ambil data siswa & hasil untuk 1 kelas spesifik saat kelas dipilih
   useEffect(() => {
     setSearchSiswa('');
-    if (mainMode === 'per_paket') {
-      if (selectedKelas && selectedPaket) {
-        fetchStatistikPerPaket(selectedKelas, selectedPaket);
-      } else {
-        setSiswaKelas([]);
-        setHasilPaketMap({});
-      }
-    } else {
-      if (selectedKelas) {
-        fetchMatriksLintasPaket(selectedKelas);
-      } else {
-        setMatrixSiswa([]);
-        setMatrixHasilMap({});
-      }
-    }
-  }, [mainMode, selectedKelas, selectedPaket]);
+    setAiResult(null);
+    setAiError('');
 
-  const fetchStatistikPerPaket = async (kelasId: string, paketId: string) => {
+    if (selectedKelas) {
+      fetchDataKelas(selectedKelas);
+    } else {
+      setSiswaKelas([]);
+      setKelasHasilMap({});
+    }
+  }, [selectedKelas]);
+
+  useEffect(() => {
+    setSearchSiswa('');
+  }, [selectedPaket, mainMode]);
+
+  const fetchDataKelas = async (kelasId: string) => {
     const reqId = ++reqCounterRef.current;
-    setIsLoadingData(true);
+    setIsLoadingKelasData(true);
 
     try {
       let { data: sData, error: sErr } = await supabase
@@ -143,7 +165,7 @@ export default function StatistikPage() {
       setSiswaKelas(studentList);
 
       if (studentList.length === 0) {
-        setHasilPaketMap({});
+        setKelasHasilMap({});
         return;
       }
 
@@ -151,65 +173,12 @@ export default function StatistikPage() {
       const { data: hData, error: hErr } = await supabase
         .from('hasil')
         .select('id, user_id, paket_id, skor_akhir, waktu_sisa, cheat_count, status_koreksi, created_at')
-        .eq('paket_id', paketId)
         .in('user_id', studentIds);
 
       if (hErr) throw hErr;
       if (reqId !== reqCounterRef.current) return;
 
-      // Deduplikasi per user_id (jika ada lebih dari 1 record, ambil skor tertinggi / terbaru)
-      const hMap: Record<string, any> = {};
-      (hData || []).forEach((h: any) => {
-        const existing = hMap[h.user_id];
-        if (!existing || (h.skor_akhir ?? 0) > (existing.skor_akhir ?? 0)) {
-          hMap[h.user_id] = h;
-        }
-      });
-
-      setHasilPaketMap(hMap);
-    } catch (err) {
-      console.error('Gagal mengambil statistik paket & kelas:', err);
-    } finally {
-      if (reqId === reqCounterRef.current) {
-        setIsLoadingData(false);
-      }
-    }
-  };
-
-  const fetchMatriksLintasPaket = async (kelasId: string) => {
-    const reqId = ++reqCounterRef.current;
-    setIsLoadingData(true);
-
-    try {
-      let { data: sData, error: sErr } = await supabase
-        .from('users')
-        .select('id, nama, username, kelas_id, status_login, status_ujian, paket_aktif_id, kelas(nama_kelas)')
-        .eq('role', 'siswa')
-        .eq('kelas_id', kelasId)
-        .order('nama', { ascending: true });
-
-      if (sErr) throw sErr;
-      if (reqId !== reqCounterRef.current) return;
-
-      sData = filterDemoData(sData, 'users') || [];
-      const studentList = sData || [];
-      setMatrixSiswa(studentList);
-
-      if (studentList.length === 0) {
-        setMatrixHasilMap({});
-        return;
-      }
-
-      const studentIds = studentList.map((s: any) => s.id);
-      const { data: hData, error: hErr } = await supabase
-        .from('hasil')
-        .select('id, user_id, paket_id, skor_akhir, status_koreksi')
-        .in('user_id', studentIds);
-
-      if (hErr) throw hErr;
-      if (reqId !== reqCounterRef.current) return;
-
-      // Map: user_id -> { [paket_id]: hasilObj }
+      // Map: user_id -> { [paket_id]: hasilTerbaik }
       const mMap: Record<string, Record<string, any>> = {};
       (hData || []).forEach((h: any) => {
         if (!mMap[h.user_id]) mMap[h.user_id] = {};
@@ -219,23 +188,19 @@ export default function StatistikPage() {
         }
       });
 
-      setMatrixHasilMap(mMap);
+      setKelasHasilMap(mMap);
     } catch (err) {
-      console.error('Gagal mengambil matriks lintas paket:', err);
+      console.error('Gagal mengambil data statistik kelas:', err);
     } finally {
       if (reqId === reqCounterRef.current) {
-        setIsLoadingData(false);
+        setIsLoadingKelasData(false);
       }
     }
   };
 
   const handleRefresh = () => {
-    if (mainMode === 'per_paket') {
-      if (selectedKelas && selectedPaket) {
-        fetchStatistikPerPaket(selectedKelas, selectedPaket);
-      }
-    } else if (selectedKelas) {
-      fetchMatriksLintasPaket(selectedKelas);
+    if (selectedKelas) {
+      fetchDataKelas(selectedKelas);
     }
   };
 
@@ -282,16 +247,40 @@ export default function StatistikPage() {
     [paketList, selectedPaket]
   );
 
+  // Hitung status keterlaksanaan setiap paket pada kelas terpilih:
+  // ATURAN UTAMA: Jika satu kelas masih silang semua (0 siswa punya nilai), maka paket tersebut BELUM DILAKSANAKAN (tidak dihitung tunggakan!)
+  const paketExecutionSummary = useMemo(() => {
+    const byPaketId: Record<string, { sudahCount: number; sedangCount: number; isTerlaksana: boolean }> = {};
+    paketList.forEach((p) => {
+      let sudahCount = 0;
+      let sedangCount = 0;
+      siswaKelas.forEach((s) => {
+        if (kelasHasilMap[s.id]?.[p.id]) {
+          sudahCount++;
+        } else if (s.status_ujian === 'Mengerjakan Ujian' && s.paket_aktif_id === p.id) {
+          sedangCount++;
+        }
+      });
+      byPaketId[p.id] = {
+        sudahCount,
+        sedangCount,
+        isTerlaksana: sudahCount > 0,
+      };
+    });
+    return byPaketId;
+  }, [paketList, siswaKelas, kelasHasilMap]);
+
   // Kalkulasi Data Mode 1 (Per Paket & Kelas)
   const mode1Stats = useMemo(() => {
-    const durasiPaketDetik = ((currentPaketObj?.durasi_menit || 60) * 60);
-    const batasCepatDetik = Math.max(60, Math.min(300, Math.floor(durasiPaketDetik * 0.15))); // Maks 5 menit atau 15% durasi
+    const durasiPaketDetik = (currentPaketObj?.durasi_menit || 60) * 60;
+    const batasCepatDetik = Math.max(60, Math.min(300, Math.floor(durasiPaketDetik * 0.15)));
 
     const belumUjian: any[] = [];
     const sudahUjian: any[] = [];
+    let sedangMengerjakanCount = 0;
 
     siswaKelas.forEach((s) => {
-      const h = hasilPaketMap[s.id];
+      const h = selectedPaket ? kelasHasilMap[s.id]?.[selectedPaket] : null;
       if (!h) {
         let ketStatus = 'Belum Mulai';
         let ketTipe: 'belum' | 'sedang' | 'online' = 'belum';
@@ -299,6 +288,7 @@ export default function StatistikPage() {
         if (s.status_ujian === 'Mengerjakan Ujian' && s.paket_aktif_id === selectedPaket) {
           ketStatus = 'Sedang Mengerjakan (Belum Submit)';
           ketTipe = 'sedang';
+          sedangMengerjakanCount++;
         } else if (s.status_login === '1') {
           ketStatus = 'Online (Belum Mulai Paket Ini)';
           ketTipe = 'online';
@@ -319,7 +309,6 @@ export default function StatistikPage() {
         const isTuntas = skor >= kkm;
         const selisihKkm = roundBobot(skor - kkm, 2);
 
-        // Deteksi selesai terlalu cepat tidak wajar (tanpa ekstra waktu, waktu pakai < batas cepat, & nilai < KKM)
         const isTerlaluCepat = !isExtraTime && rawWaktuSisaDb > 0 && durasiPakaiDetik < batasCepatDetik && !isTuntas;
         const isCepatTuntas = !isExtraTime && rawWaktuSisaDb > 0 && durasiPakaiDetik < batasCepatDetik && isTuntas;
         const hasCatatan = isTerlaluCepat || cheatCount > 0;
@@ -358,7 +347,11 @@ export default function StatistikPage() {
 
     const totalSiswa = siswaKelas.length;
     const countSudah = sudahUjian.length;
-    const countBelum = belumUjian.length;
+    const isPaketTerlaksana = countSudah > 0;
+    // Jika paket masih silang semua (0 siswa punya nilai), jangan dihitung sebagai tunggakan ujian susulan!
+    const countBelum = isPaketTerlaksana ? belumUjian.length : 0;
+    const rawBelumCount = belumUjian.length;
+
     const persenHadir = totalSiswa > 0 ? roundBobot((countSudah / totalSiswa) * 100, 1) : 0;
     const persenTuntas = countSudah > 0 ? roundBobot((tuntasList.length / countSudah) * 100, 1) : 0;
 
@@ -381,6 +374,9 @@ export default function StatistikPage() {
       totalSiswa,
       countSudah,
       countBelum,
+      rawBelumCount,
+      sedangMengerjakanCount,
+      isPaketTerlaksana,
       persenHadir,
       persenTuntas,
       avgSkor,
@@ -395,31 +391,71 @@ export default function StatistikPage() {
       rankingList,
       flaggedList,
     };
-  }, [siswaKelas, hasilPaketMap, currentPaketObj, selectedPaket, kkm]);
+  }, [siswaKelas, kelasHasilMap, currentPaketObj, selectedPaket, kkm]);
 
   // Kalkulasi Data Mode 2 (Matriks Lintas Paket 1 Kelas)
-  const targetMatrixPakets = useMemo(() => {
-    if (!onlyPaketAktif) return paketList;
-    return paketList.filter((p) => p.status === 'Aktif');
-  }, [paketList, onlyPaketAktif]);
+  const candidateMatrixPakets = useMemo(() => {
+    if (!excludeArchived) return paketList;
+    return paketList.filter((p) => p.status !== 'Diarsipkan');
+  }, [paketList, excludeArchived]);
+
+  const executedPaketsInScope = useMemo(
+    () => candidateMatrixPakets.filter((p) => paketExecutionSummary[p.id]?.isTerlaksana),
+    [candidateMatrixPakets, paketExecutionSummary]
+  );
+
+  const unexecutedPaketsInScope = useMemo(
+    () => candidateMatrixPakets.filter((p) => !paketExecutionSummary[p.id]?.isTerlaksana),
+    [candidateMatrixPakets, paketExecutionSummary]
+  );
+
+  // Paket yang ditampilkan sebagai kolom di tabel matriks Mode 2
+  const displayedMatrixPakets = useMemo(() => {
+    if (hideBelumTerlaksana) return executedPaketsInScope;
+    return candidateMatrixPakets;
+  }, [hideBelumTerlaksana, executedPaketsInScope, candidateMatrixPakets]);
 
   const matrixRows = useMemo(() => {
-    return matrixSiswa.map((s) => {
-      const userMap = matrixHasilMap[s.id] || {};
+    return siswaKelas.map((s) => {
+      const userMap = kelasHasilMap[s.id] || {};
       let sudahCount = 0;
       let belumCount = 0;
       const belumPaketNames: string[] = [];
+      const belumPaketDetail: Array<{ nama_paket: string; status_sesi: string }> = [];
 
-      const cells = targetMatrixPakets.map((p) => {
+      // Hitung sudahCount & belumCount HANYA dari paket yang SUDAH DILAKSANAKAN (isTerlaksana === true)!
+      executedPaketsInScope.forEach((p) => {
         const h = userMap[p.id];
         if (h) {
           sudahCount++;
-          return { sudah: true, skor: roundBobot(h.skor_akhir ?? 0, 2) };
         } else {
           belumCount++;
           belumPaketNames.push(p.nama_paket);
-          return { sudah: false, skor: null };
+          let sesi = 'Belum Mulai';
+          if (s.status_ujian === 'Mengerjakan Ujian' && s.paket_aktif_id === p.id) {
+            sesi = 'Sedang Mengerjakan (Belum Submit)';
+          } else if (s.status_login === '1') {
+            sesi = 'Online';
+          }
+          belumPaketDetail.push({ nama_paket: p.nama_paket, status_sesi: sesi });
         }
+      });
+
+      const cells = displayedMatrixPakets.map((p) => {
+        const isTerlaksana = Boolean(paketExecutionSummary[p.id]?.isTerlaksana);
+        const h = userMap[p.id];
+        if (h) {
+          return {
+            sudah: true,
+            isTerlaksana: true,
+            skor: roundBobot(h.skor_akhir ?? 0, 2),
+          };
+        }
+        return {
+          sudah: false,
+          isTerlaksana,
+          skor: null,
+        };
       });
 
       return {
@@ -428,19 +464,202 @@ export default function StatistikPage() {
         sudahCount,
         belumCount,
         belumPaketNames,
+        belumPaketDetail,
       };
     });
-  }, [matrixSiswa, matrixHasilMap, targetMatrixPakets]);
+  }, [siswaKelas, kelasHasilMap, executedPaketsInScope, displayedMatrixPakets, paketExecutionSummary]);
 
   const siswaNunggakList = useMemo(
     () => matrixRows.filter((r) => r.belumCount > 0),
     [matrixRows]
   );
 
-  // Handler Copy WhatsApp - Belum Ujian
+  // Buka Modal AI Analisis & langsung jalankan analisis otomatis
+  const handleOpenAiModal = () => {
+    if (!selectedKelas) {
+      alert('Pilih Kelas terlebih dahulu untuk menjalankan Analisis AI!');
+      return;
+    }
+    const defaultScope: 'semua_terlaksana' | 'paket_aktif' =
+      mainMode === 'per_paket' && selectedPaket && mode1Stats.isPaketTerlaksana
+        ? 'paket_aktif'
+        : 'semua_terlaksana';
+
+    setAiScope(defaultScope);
+    setAiError('');
+    setAiResult(null);
+    setIsAiModalOpen(true);
+    handleRunAiAnalysis(defaultScope, aiEngine);
+  };
+
+  // Jalankan AI Analisis Siswa Belum Selesai
+  const handleRunAiAnalysis = async (
+    overrideScope?: 'semua_terlaksana' | 'paket_aktif',
+    overrideEngine?: 'auto' | 'groq' | 'gemini'
+  ) => {
+    if (!selectedKelas || !currentKelasObj) return;
+    const activeScope = overrideScope || aiScope;
+    const activeEngine = overrideEngine || aiEngine;
+
+    setAiError('');
+    setAiResult(null);
+
+    const namaKelas = currentKelasObj.nama_kelas;
+    const totalSiswaKelas = siswaKelas.length;
+
+    if (totalSiswaKelas === 0) {
+      setAiError('Belum ada siswa terdaftar di kelas ini.');
+      return;
+    }
+
+    // Tentukan cakupan paket berdasarkan pilihan activeScope
+    let targetTerlaksana: Array<{ nama_paket: string; sudah_selesai: number; belum_selesai: number }> = [];
+    let targetDiabaikan: string[] = [];
+    let targetSiswaBelum: Array<{
+      nama: string;
+      jumlah_belum: number;
+      paket_belum: string[];
+      status_sesi: string;
+    }> = [];
+    let fokusPaketNama = '';
+
+    if (activeScope === 'paket_aktif' && selectedPaket && currentPaketObj) {
+      fokusPaketNama = currentPaketObj.nama_paket;
+      if (!mode1Stats.isPaketTerlaksana) {
+        setAiError(
+          `Paket "${currentPaketObj.nama_paket}" masih silang semua (0 peserta bernilai) di kelas ${namaKelas}, artinya ujian ini belum dilaksanakan dan tidak dihitung sebagai tunggakan siswa.`
+        );
+        return;
+      }
+      targetTerlaksana = [
+        {
+          nama_paket: currentPaketObj.nama_paket,
+          sudah_selesai: mode1Stats.countSudah,
+          belum_selesai: mode1Stats.countBelum,
+        },
+      ];
+      targetDiabaikan = unexecutedPaketsInScope.map((p) => p.nama_paket);
+      targetSiswaBelum = mode1Stats.belumUjian.map((s) => ({
+        nama: s.nama,
+        jumlah_belum: 1,
+        paket_belum: [currentPaketObj.nama_paket],
+        status_sesi: s.ketStatus,
+      }));
+    } else {
+      // Semua paket aktif/non-arsip yang sudah terlaksana di kelas ini (paket yang masih silang semua otomatis diabaikan!)
+      const allExecuted = executedPaketsInScope;
+      const allIgnored = unexecutedPaketsInScope;
+
+      if (allExecuted.length === 0) {
+        setAiError(
+          `Di kelas ${namaKelas}, seluruh paket ujian masih silang semua (0 peserta bernilai). Artinya belum ada ujian yang dilaksanakan di kelas ini, sehingga 0 siswa dihitung menunggak.`
+        );
+        return;
+      }
+
+      targetTerlaksana = allExecuted.map((p) => {
+        const sudah = paketExecutionSummary[p.id]?.sudahCount || 0;
+        return {
+          nama_paket: p.nama_paket,
+          sudah_selesai: sudah,
+          belum_selesai: Math.max(0, totalSiswaKelas - sudah),
+        };
+      });
+      targetDiabaikan = allIgnored.map((p) => p.nama_paket);
+
+      siswaKelas.forEach((s) => {
+        const uMap = kelasHasilMap[s.id] || {};
+        const missingNames: string[] = [];
+        let sedangPaketName = '';
+
+        allExecuted.forEach((p) => {
+          if (!uMap[p.id]) {
+            missingNames.push(p.nama_paket);
+            if (s.status_ujian === 'Mengerjakan Ujian' && s.paket_aktif_id === p.id) {
+              sedangPaketName = p.nama_paket;
+            }
+          }
+        });
+
+        if (missingNames.length > 0) {
+          let sesiInfo = 'Belum Mulai / Offline';
+          if (sedangPaketName) {
+            sesiInfo = `Sedang Mengerjakan paket "${sedangPaketName}" (Belum Submit)`;
+          } else if (s.status_login === '1') {
+            sesiInfo = 'Online di aplikasi (Belum mulai paket tertinggal)';
+          }
+          targetSiswaBelum.push({
+            nama: s.nama,
+            jumlah_belum: missingNames.length,
+            paket_belum: missingNames,
+            status_sesi: sesiInfo,
+          });
+        }
+      });
+
+      targetSiswaBelum.sort((a, b) => b.jumlah_belum - a.jumlah_belum || a.nama.localeCompare(b.nama));
+    }
+
+    if (targetSiswaBelum.length === 0) {
+      setAiProviderUsed('Sistem Otomatis');
+      setAiResult({
+        ringkasan: `Luar biasa! Seluruh ${totalSiswaKelas} siswa di kelas ${namaKelas} telah menyelesaikan 100% paket ujian yang sudah dilaksanakan (${targetTerlaksana.length} paket). Paket lain yang belum memiliki peserta (${targetDiabaikan.length} paket) tidak dihitung karena belum dilaksanakan.`,
+        prioritas_siswa: [],
+        rekomendasi: [
+          'Tidak diperlukan sesi ujian susulan untuk paket yang telah terlaksana.',
+          'Wali kelas dan panitia dapat melanjutkan ke tahap evaluasi ketuntasan nilai (KKM) pada tab Remedial.',
+        ],
+        pesan_wa: `✅ *APRESIASI KEHADIRAN UJIAN KELAS ${namaKelas}*\n\nTerima kasih, seluruh siswa kelas *${namaKelas}* (${totalSiswaKelas} siswa) telah 100% menuntaskan paket ujian yang sudah dilaksanakan (${targetTerlaksana.map((t) => t.nama_paket).join(', ')}). Pertahankan kedisiplinannya!`,
+      });
+      return;
+    }
+
+    setIsAiLoading(true);
+    try {
+      const res = await fetch('/api/gemini/analisis-statistik', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          namaKelas,
+          totalSiswaKelas,
+          paketTerlaksana: targetTerlaksana,
+          paketDiabaikan: targetDiabaikan,
+          siswaBelumSelesai: targetSiswaBelum,
+          fokusPaketNama,
+          provider: activeEngine,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        if (data.error === 'API_KEY_MISSING') {
+          setAiError(
+            'API Key AI (Groq AI / Google Gemini) belum diisi! Silakan isi terlebih dahulu pada menu Pengaturan Admin.'
+          );
+        } else {
+          setAiError(data.error || 'Gagal menjalankan analisis AI.');
+        }
+      } else {
+        setAiProviderUsed(data.provider || 'AI');
+        setAiResult(data.analysis);
+      }
+    } catch (err: any) {
+      console.error(err);
+      setAiError('Terjadi kendala koneksi saat menghubungi server AI.');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  // Handler Copy WhatsApp - Belum Ujian (Mode 1)
   const handleCopyWaBelum = () => {
     const namaKelas = currentKelasObj?.nama_kelas || '-';
     const namaPaket = currentPaketObj?.nama_paket || '-';
+
+    if (!mode1Stats.isPaketTerlaksana) {
+      alert('Paket ujian ini masih silang semua (belum dilaksanakan di kelas ini), sehingga belum dihitung sebagai daftar susulan.');
+      return;
+    }
 
     if (mode1Stats.belumUjian.length === 0) {
       const msgAllDone = `✅ *INFO KEHADIRAN UJIAN*\n📚 Paket: *${namaPaket}*\n🏫 Kelas: *${namaKelas}*\n\nSeluruh siswa (${mode1Stats.totalSiswa} siswa) di kelas *${namaKelas}* sudah menyelesaikan ujian dan memiliki nilai. Terima kasih!`;
@@ -495,11 +714,16 @@ export default function StatistikPage() {
     copyToClipboard(msg, 'wa-remedial');
   };
 
-  // Handler Copy WhatsApp - Tunggakan Semua Mapel
+  // Handler Copy WhatsApp - Tunggakan Semua Mapel (HANYA Paket yang Sudah Dilaksanakan!)
   const handleCopyWaTunggakan = () => {
     const namaKelas = currentKelasObj?.nama_kelas || '-';
+    if (executedPaketsInScope.length === 0) {
+      alert('Belum ada paket ujian yang dilaksanakan di kelas ini (seluruh paket masih silang semua).');
+      return;
+    }
+
     if (siswaNunggakList.length === 0) {
-      const msgClear = `✅ *REKAP UJIAN KELAS ${namaKelas}*\nSeluruh siswa (${matrixRows.length} siswa) sudah menuntaskan semua paket ujian (${targetMatrixPakets.length} mapel).`;
+      const msgClear = `✅ *REKAP UJIAN KELAS ${namaKelas}*\nSeluruh siswa (${matrixRows.length} siswa) sudah menuntaskan semua paket ujian yang telah dilaksanakan (${executedPaketsInScope.length} mapel).`;
       copyToClipboard(msgClear, 'wa-matrix');
       return;
     }
@@ -511,12 +735,13 @@ export default function StatistikPage() {
     const msg = [
       `📋 *REKAP TUNGGAKAN UJIAN PER KELAS*`,
       `🏫 Kelas: *${namaKelas}*`,
-      `📚 Cakupan: *${targetMatrixPakets.length} Paket Ujian*`,
+      `📚 Mapel Terlaksana: *${executedPaketsInScope.length} Paket Ujian*`,
       `⚠️ Siswa Belum Lengkap: *${siswaNunggakList.length} dari ${matrixRows.length} Siswa*`,
       ``,
       ...lines,
       ``,
-      `_Mohon segera menuntaskan paket ujian yang belum dikerjakan._`,
+      `_(Catatan: Paket soal yang belum diujikan tidak dihitung)_`,
+      `_Mohon segera menuntaskan paket ujian yang tertinggal._`,
     ].join('\n');
 
     copyToClipboard(msg, 'wa-matrix');
@@ -571,6 +796,10 @@ export default function StatistikPage() {
 
   // Unduh Excel: Daftar Belum Ujian (Susulan)
   const handleDownloadExcelBelum = () => {
+    if (!mode1Stats.isPaketTerlaksana) {
+      alert('Paket ujian ini belum dilaksanakan di kelas ini (masih silang semua), sehingga belum dihitung susulan.');
+      return;
+    }
     if (mode1Stats.belumUjian.length === 0) {
       alert('Seluruh siswa di kelas ini sudah ujian (tidak ada daftar susulan).');
       return;
@@ -643,7 +872,7 @@ export default function StatistikPage() {
     });
   };
 
-  // Unduh Excel: Lengkap Kelas & Paket (Ranking, Ketuntasan, Evaluasi, + Belum Ujian)
+  // Unduh Excel: Lengkap Kelas & Paket
   const handleDownloadExcelLengkapPaket = () => {
     if (siswaKelas.length === 0) return;
 
@@ -656,9 +885,12 @@ export default function StatistikPage() {
         cell(''), cell(''), cell(''), cell(''), cell(''), cell(''), cell(''),
       ],
       [
-        cell(`Paket: ${namaPaket}  |  Kelas: ${namaKelas}  |  KKM: ${kkm}  |  Sudah Ujian: ${mode1Stats.countSudah}/${mode1Stats.totalSiswa} (${mode1Stats.persenHadir}%)  |  Belum: ${mode1Stats.countBelum}`, {
-          sz: 8.5, color: '475569', align: 'center',
-        }),
+        cell(
+          mode1Stats.isPaketTerlaksana
+            ? `Paket: ${namaPaket}  |  Kelas: ${namaKelas}  |  KKM: ${kkm}  |  Sudah Ujian: ${mode1Stats.countSudah}/${mode1Stats.totalSiswa} (${mode1Stats.persenHadir}%)  |  Belum: ${mode1Stats.countBelum}`
+            : `Paket: ${namaPaket}  |  Kelas: ${namaKelas}  |  Status: UJIAN BELUM DILAKSANAKAN (0 Peserta)`,
+          { sz: 8.5, color: '475569', align: 'center' }
+        ),
         cell(''), cell(''), cell(''), cell(''), cell(''), cell(''), cell(''),
       ],
       [
@@ -679,7 +911,6 @@ export default function StatistikPage() {
       { s: { r: 1, c: 0 }, e: { r: 1, c: 7 } },
     ];
 
-    // Gabungkan yang sudah ujian (sesuai ranking) diikuti yang belum ujian
     let rowNum = 1;
     mode1Stats.rankingList.forEach((s) => {
       const notes: string[] = [];
@@ -713,11 +944,29 @@ export default function StatistikPage() {
         cell(rowNum++, { t: 'n', bold: true, bg: 'F8FAFC', border: thinBorder }),
         cell(s.nama || '-', { color: '64748B', align: 'left', bg: 'F8FAFC', border: thinBorder }),
         cell(namaKelas, { color: '64748B', bg: 'F8FAFC', border: thinBorder }),
-        cell('Belum Ujian', { bold: true, color: 'BE123C', bg: 'FFF1F2', border: thinBorder }),
+        cell(
+          mode1Stats.isPaketTerlaksana ? 'Belum Ujian' : 'Belum Dijadwalkan',
+          {
+            bold: true,
+            color: mode1Stats.isPaketTerlaksana ? 'BE123C' : '64748B',
+            bg: mode1Stats.isPaketTerlaksana ? 'FFF1F2' : 'F1F5F9',
+            border: thinBorder,
+          }
+        ),
         cell('-', { color: '94A3B8', bg: 'F8FAFC', border: thinBorder }),
-        cell('Susulan', { bold: true, color: '92400E', bg: 'FEF3C7', border: thinBorder }),
+        cell(mode1Stats.isPaketTerlaksana ? 'Susulan' : '-', {
+          bold: mode1Stats.isPaketTerlaksana,
+          color: mode1Stats.isPaketTerlaksana ? '92400E' : '94A3B8',
+          bg: mode1Stats.isPaketTerlaksana ? 'FEF3C7' : 'F8FAFC',
+          border: thinBorder,
+        }),
         cell('-', { color: '94A3B8', bg: 'F8FAFC', border: thinBorder }),
-        cell(s.ketStatus, { sz: 8, color: '64748B', bg: 'F8FAFC', border: thinBorder }),
+        cell(mode1Stats.isPaketTerlaksana ? s.ketStatus : 'Ujian Belum Dilaksanakan', {
+          sz: 8,
+          color: '64748B',
+          bg: 'F8FAFC',
+          border: thinBorder,
+        }),
       ]);
       rows.push({ hpt: 14.5 });
     });
@@ -727,11 +976,11 @@ export default function StatistikPage() {
       { wch: 4.2 },
       { wch: Math.min(30, Math.max(16, Math.ceil(maxNama * 0.85) + 2)) },
       { wch: Math.max(7, namaKelas.length + 2) },
-      { wch: 11.5 },
+      { wch: 14 },
       { wch: 6.5 },
       { wch: 9.5 },
-      { wch: 9 },
-      { wch: 20 },
+      { wch: 9.5 },
+      { wch: 22 },
     ];
 
     const safeFile = `Statistik_Kelas_${namaKelas}_${namaPaket}.xlsx`.replace(/[\\/:*?"<>|\s]+/g, '_');
@@ -748,27 +997,28 @@ export default function StatistikPage() {
   // Unduh Excel: Matriks Lintas Paket (Semua Mapel 1 Kelas)
   const handleDownloadExcelMatriksMapel = () => {
     const sourceList = onlyTunggakan ? siswaNunggakList : matrixRows;
-    if (sourceList.length === 0 || targetMatrixPakets.length === 0) {
+    if (sourceList.length === 0 || displayedMatrixPakets.length === 0) {
       alert(
-        onlyTunggakan && matrixRows.length > 0
-          ? 'Seluruh siswa di kelas ini sudah lengkap (matikan centang "Hanya yang Belum Lengkap" untuk mengunduh semua siswa).'
-          : 'Tidak ada data matriks untuk diunduh.'
+        displayedMatrixPakets.length === 0
+          ? 'Belum ada paket ujian yang dilaksanakan di kelas ini.'
+          : onlyTunggakan && matrixRows.length > 0
+            ? 'Seluruh siswa di kelas ini sudah lengkap pada paket yang telah dilaksanakan (matikan centang "Hanya yang Belum Lengkap" untuk mengunduh semua siswa).'
+            : 'Tidak ada data matriks untuk diunduh.'
       );
       return;
     }
 
     const namaKelas = currentKelasObj?.nama_kelas || 'Kelas';
-    const pCount = targetMatrixPakets.length;
-    const totalCols = 2 + pCount + 2; // No, Nama Siswa, [Paket 1..N], Sudah, Belum
+    const pCount = displayedMatrixPakets.length;
+    const totalCols = 2 + pCount + 2;
 
     const aoa: StyledCell[][] = [];
     const rows: Array<{ hpt: number }> = [];
     const merges: MergeRange[] = [];
 
-    // Judul
     aoa.push(
       Array.from({ length: totalCols }, (_, i) =>
-        cell(i === 0 ? `REKAP KEHADIRAN & NILAI SEMUA PAKET UJIAN - KELAS ${namaKelas}` : '', {
+        cell(i === 0 ? `REKAP KEHADIRAN & NILAI UJIAN - KELAS ${namaKelas}` : '', {
           bold: true, sz: 11, color: '0F172A', align: 'center',
         })
       )
@@ -780,7 +1030,7 @@ export default function StatistikPage() {
       Array.from({ length: totalCols }, (_, i) =>
         cell(
           i === 0
-            ? `Kelas: ${namaKelas}  |  Total Siswa: ${matrixRows.length}  |  Jumlah Paket: ${pCount}  |  Siswa Belum Lengkap: ${siswaNunggakList.length}`
+            ? `Kelas: ${namaKelas}  |  Total Siswa: ${matrixRows.length}  |  Mapel Terlaksana: ${executedPaketsInScope.length}  |  Siswa Belum Lengkap: ${siswaNunggakList.length}  (Paket silang semua tidak dihitung tunggakan)`
             : '',
           { sz: 8.5, color: '475569', align: 'center' }
         )
@@ -789,13 +1039,22 @@ export default function StatistikPage() {
     merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
     rows.push({ hpt: 15 });
 
-    // Header
     const hdr: StyledCell[] = [
       cell('No', { bold: true, sz: 8.5, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
       cell('Nama Siswa', { bold: true, sz: 8.5, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
-      ...targetMatrixPakets.map((p) =>
-        cell(p.nama_paket, { bold: true, sz: 8, color: 'FFFFFF', bg: '312E81', border: headerBorder })
-      ),
+      ...displayedMatrixPakets.map((p) => {
+        const terlaksana = Boolean(paketExecutionSummary[p.id]?.isTerlaksana);
+        return cell(
+          terlaksana ? p.nama_paket : `${p.nama_paket} (Blm Ujian)`,
+          {
+            bold: true,
+            sz: 8,
+            color: 'FFFFFF',
+            bg: terlaksana ? '312E81' : '64748B',
+            border: headerBorder,
+          }
+        );
+      }),
       cell('Sudah', { bold: true, sz: 8.5, color: 'ECFDF5', bg: '064E3B', border: headerBorder }),
       cell('Belum', { bold: true, sz: 8.5, color: 'FFF1F2', bg: '881337', border: headerBorder }),
     ];
@@ -812,6 +1071,10 @@ export default function StatistikPage() {
         if (c.sudah) {
           rowCells.push(
             cell(c.skor, { t: 'n', bold: true, sz: 8.5, color: '065F46', bg: 'ECFDF5', border: thinBorder })
+          );
+        } else if (!c.isTerlaksana) {
+          rowCells.push(
+            cell('-', { sz: 8, color: '94A3B8', bg: 'F8FAFC', border: thinBorder })
           );
         } else {
           rowCells.push(
@@ -840,8 +1103,8 @@ export default function StatistikPage() {
     const cols = [
       { wch: 4 },
       { wch: Math.min(28, Math.max(15, Math.ceil(maxNama * 0.82) + 2)) },
-      ...targetMatrixPakets.map((p) => ({
-        wch: Math.min(16, Math.max(7.5, Math.ceil((p.nama_paket || '').length * 0.8) + 1.5)),
+      ...displayedMatrixPakets.map((p) => ({
+        wch: Math.min(18, Math.max(8, Math.ceil((p.nama_paket || '').length * 0.8) + 2)),
       })),
       { wch: 6.2 },
       { wch: 6.2 },
@@ -909,45 +1172,59 @@ export default function StatistikPage() {
               <span>Statistik Kehadiran & Ketuntasan Ujian</span>
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-              Cek daftar siswa yang belum ujian (belum ada nilai), peserta remedial, peringkat kelas, dan rekap lintas mapel per kelas.
+              Cek siswa belum selesai per kelas, analisis cerdas AI, peserta remedial, dan rekap lintas mapel (paket silang semua otomatis tidak dihitung).
             </p>
           </div>
 
-          {/* Toggle Mode Utama */}
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start lg:self-auto">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Tombol AI Analisis Siswa Belum Selesai */}
             <button
               type="button"
-              onClick={() => setMainMode('per_paket')}
-              className={clsx(
-                'px-3.5 py-2 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer',
-                mainMode === 'per_paket'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              )}
+              onClick={handleOpenAiModal}
+              disabled={!selectedKelas || isLoadingKelasData}
+              className="bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:via-indigo-700 hover:to-blue-700 text-white px-4 py-2.5 rounded-xl font-extrabold text-xs flex items-center gap-2 shadow-md shadow-indigo-600/25 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              title={!selectedKelas ? 'Pilih Kelas terlebih dahulu' : 'Analisis AI Siswa Belum Selesai di Kelas Ini'}
             >
-              <BookOpen size={15} />
-              <span>Per Paket & Kelas</span>
+              <Sparkles size={15} className="animate-pulse" />
+              <span>Analisis AI Siswa Belum Selesai</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setMainMode('lintas_paket')}
-              className={clsx(
-                'px-3.5 py-2 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer',
-                mainMode === 'lintas_paket'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              <FileSpreadsheet size={15} />
-              <span>Rekap Semua Mapel (1 Kelas)</span>
-            </button>
+
+            {/* Toggle Mode Utama */}
+            <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setMainMode('per_paket')}
+                className={clsx(
+                  'px-3 py-2 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer',
+                  mainMode === 'per_paket'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                <BookOpen size={14} />
+                <span>Per Paket & Kelas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMainMode('lintas_paket')}
+                className={clsx(
+                  'px-3 py-2 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer',
+                  mainMode === 'lintas_paket'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                <FileSpreadsheet size={14} />
+                <span>Rekap Semua Mapel (1 Kelas)</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Baris Filter Wajib Berdasarkan Kelas & Paket */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
           {/* Pilih Kelas */}
-          <div className={clsx(mainMode === 'per_paket' ? 'md:col-span-4' : 'md:col-span-5')}>
+          <div className={clsx(mainMode === 'per_paket' ? 'md:col-span-4' : 'md:col-span-3')}>
             <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
               1. Pilih Kelas <span className="text-rose-500">*</span>
             </label>
@@ -967,7 +1244,7 @@ export default function StatistikPage() {
             </select>
           </div>
 
-          {/* Pilih Paket (Mode 1) atau Filter Paket Aktif (Mode 2) */}
+          {/* Pilih Paket (Mode 1) atau Filter Matriks (Mode 2) */}
           {mainMode === 'per_paket' ? (
             <div className="md:col-span-6">
               <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
@@ -979,25 +1256,47 @@ export default function StatistikPage() {
                 className="w-full border-2 border-slate-200 p-2.5 rounded-xl bg-white font-bold text-sm text-slate-800 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 cursor-pointer"
               >
                 <option value="">-- Pilih Paket Ujian --</option>
-                {paketList.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nama_paket} ({p.status})
-                  </option>
-                ))}
+                {paketList.map((p) => {
+                  const sum = selectedKelas ? paketExecutionSummary[p.id] : null;
+                  const statusInfo =
+                    selectedKelas && siswaKelas.length > 0 && sum
+                      ? sum.isTerlaksana
+                        ? ` — ✓ ${sum.sudahCount}/${siswaKelas.length} Selesai`
+                        : ' — ⏳ Belum Dilaksanakan'
+                      : ` (${p.status})`;
+                  return (
+                    <option key={p.id} value={p.id}>
+                      {p.nama_paket}
+                      {statusInfo}
+                    </option>
+                  );
+                })}
               </select>
             </div>
           ) : (
-            <div className="md:col-span-5 flex flex-wrap items-center gap-2 pt-2 md:pt-0">
-              <label className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 cursor-pointer select-none">
+            <div className="md:col-span-7 flex flex-wrap items-center gap-2 pt-2 md:pt-0">
+              <label className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-2.5 rounded-xl text-xs font-bold text-slate-700 cursor-pointer select-none">
                 <input
                   type="checkbox"
-                  checked={onlyPaketAktif}
-                  onChange={(e) => setOnlyPaketAktif(e.target.checked)}
+                  checked={excludeArchived}
+                  onChange={(e) => setExcludeArchived(e.target.checked)}
                   className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
                 />
-                <span>Hanya Paket Status Aktif</span>
+                <span>Sembunyikan Arsip</span>
               </label>
-              <label className="flex items-center gap-2 bg-rose-50/70 border border-rose-200 px-3.5 py-2.5 rounded-xl text-xs font-bold text-rose-800 cursor-pointer select-none">
+              <label
+                className="flex items-center gap-2 bg-indigo-50/70 border border-indigo-200 px-3 py-2.5 rounded-xl text-xs font-bold text-indigo-900 cursor-pointer select-none"
+                title="Sembunyikan kolom paket soal yang masih silang semua (0 peserta bernilai / belum dilaksanakan di kelas ini)"
+              >
+                <input
+                  type="checkbox"
+                  checked={hideBelumTerlaksana}
+                  onChange={(e) => setHideBelumTerlaksana(e.target.checked)}
+                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Sembunyikan Paket Belum Dilaksanakan ({unexecutedPaketsInScope.length})</span>
+              </label>
+              <label className="flex items-center gap-2 bg-rose-50/70 border border-rose-200 px-3 py-2.5 rounded-xl text-xs font-bold text-rose-800 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={onlyTunggakan}
@@ -1014,14 +1313,10 @@ export default function StatistikPage() {
             <button
               type="button"
               onClick={handleRefresh}
-              disabled={
-                isLoadingData ||
-                !selectedKelas ||
-                (mainMode === 'per_paket' && !selectedPaket)
-              }
+              disabled={isLoadingKelasData || !selectedKelas}
               className="w-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <RefreshCw size={16} className={clsx(isLoadingData && 'animate-spin')} />
+              <RefreshCw size={16} className={clsx(isLoadingKelasData && 'animate-spin')} />
               <span>Segarkan</span>
             </button>
           </div>
@@ -1040,10 +1335,10 @@ export default function StatistikPage() {
                 Pilih Kelas dan Paket Ujian Terlebih Dahulu
               </h3>
               <p className="text-sm text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed">
-                Data sengaja ditampilkan spesifik per kelas agar fokus dan tidak bercampur semua kelas. Silakan pilih <strong>Kelas</strong> dan <strong>Paket Ujian</strong> di atas.
+                Data ditampilkan spesifik per kelas agar fokus dan tidak bercampur semua kelas. Jika Kelas sudah dipilih, Anda juga bisa langsung menekan tombol <strong>Analisis AI Siswa Belum Selesai</strong> di kanan atas.
               </p>
             </div>
-          ) : isLoadingData ? (
+          ) : isLoadingKelasData ? (
             <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 p-16 text-center">
               <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
               <p className="font-bold text-slate-500 animate-pulse">
@@ -1058,6 +1353,29 @@ export default function StatistikPage() {
             </div>
           ) : (
             <div className="space-y-6">
+              {/* Banner Informasi Jika Paket Ini Masih Silang Semua (0 Nilai) -> Belum Dilaksanakan */}
+              {!mode1Stats.isPaketTerlaksana && (
+                <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex items-start gap-3.5 text-amber-950 shadow-2xs">
+                  <div className="p-2.5 bg-amber-500 text-white rounded-xl shrink-0">
+                    <Info size={20} />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="font-extrabold text-sm sm:text-base">
+                      Paket Ujian Ini Belum Dilaksanakan di Kelas {currentKelasObj?.nama_kelas}
+                    </h4>
+                    <p className="text-xs text-amber-900/90 leading-relaxed font-medium">
+                      Seluruh siswa ({mode1Stats.totalSiswa} siswa) masih belum memiliki nilai pada paket{' '}
+                      <strong>{currentPaketObj?.nama_paket}</strong> (masih silang/kosong semua). Sesuai aturan sistem, paket yang belum dilaksanakan <strong>tidak dihitung sebagai tunggakan ujian susulan</strong>.
+                      {mode1Stats.sedangMengerjakanCount > 0 && (
+                        <span className="block mt-1 font-bold text-indigo-800">
+                          ⚡ Catatan Live: Terdeteksi {mode1Stats.sedangMengerjakanCount} siswa sedang mengerjakan paket ini namun belum menekan selesai.
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Bar Persentase Kehadiran + 4 Kartu Statistik Kelas */}
               <div className="bg-white p-5 rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1071,7 +1389,9 @@ export default function StatistikPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-black bg-indigo-50 text-indigo-800 border border-indigo-200 px-3 py-1.5 rounded-xl">
-                      Kehadiran: {mode1Stats.countSudah} / {mode1Stats.totalSiswa} Siswa ({mode1Stats.persenHadir}%)
+                      {mode1Stats.isPaketTerlaksana
+                        ? `Kehadiran: ${mode1Stats.countSudah} / ${mode1Stats.totalSiswa} Siswa (${mode1Stats.persenHadir}%)`
+                        : 'Status: Belum Dilaksanakan (0 Peserta)'}
                     </span>
                     <button
                       type="button"
@@ -1100,13 +1420,37 @@ export default function StatistikPage() {
 
                 {/* 4 Kartu Ringkas */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-                  <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200">
-                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 flex items-center gap-1">
-                      <XCircle size={13} /> Belum Ujian (Belum Ada Nilai)
+                  <div
+                    className={clsx(
+                      'p-4 rounded-xl border',
+                      mode1Stats.isPaketTerlaksana
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : 'bg-slate-50 border-slate-200'
+                    )}
+                  >
+                    <p
+                      className={clsx(
+                        'text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1',
+                        mode1Stats.isPaketTerlaksana ? 'text-rose-600' : 'text-slate-500'
+                      )}
+                    >
+                      {mode1Stats.isPaketTerlaksana ? <XCircle size={13} /> : <Clock size={13} />}
+                      <span>
+                        {mode1Stats.isPaketTerlaksana
+                          ? 'Belum Selesai (Tunggakan)'
+                          : 'Tunggakan (Blm Terlaksana)'}
+                      </span>
                     </p>
-                    <p className="text-2xl font-black text-rose-800 mt-1">
+                    <p
+                      className={clsx(
+                        'text-2xl font-black mt-1',
+                        mode1Stats.isPaketTerlaksana ? 'text-rose-800' : 'text-slate-600'
+                      )}
+                    >
                       {mode1Stats.countBelum}{' '}
-                      <span className="text-xs font-bold text-rose-600">Siswa</span>
+                      <span className="text-xs font-bold">
+                        {mode1Stats.isPaketTerlaksana ? 'Siswa' : '(Tidak Dihitung)'}
+                      </span>
                     </p>
                   </div>
 
@@ -1164,7 +1508,9 @@ export default function StatistikPage() {
                       )}
                     >
                       <XCircle size={14} />
-                      <span>Belum Ujian ({mode1Stats.countBelum})</span>
+                      <span>
+                        Belum Ujian ({mode1Stats.isPaketTerlaksana ? mode1Stats.countBelum : 'Belum Terlaksana'})
+                      </span>
                     </button>
 
                     <button
@@ -1225,95 +1571,111 @@ export default function StatistikPage() {
                 {/* ISI SUB-TAB 1: BELUM UJIAN */}
                 {detailTab === 'belum' && (
                   <div>
-                    <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-50/30">
-                      <p className="text-xs font-semibold text-slate-600">
-                        Menampilkan daftar siswa kelas <strong>{currentKelasObj?.nama_kelas}</strong> yang{' '}
-                        <strong className="text-rose-700">belum memiliki nilai</strong> pada paket{' '}
-                        <strong>{currentPaketObj?.nama_paket}</strong>.
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleCopyWaBelum}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
-                        >
-                          {copiedKey === 'wa-belum' ? <Check size={14} /> : <Copy size={14} />}
-                          <span>{copiedKey === 'wa-belum' ? 'Tersalin ke Clipboard!' : 'Salin Daftar ke WA'}</span>
-                        </button>
-                        {mode1Stats.countBelum > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleDownloadExcelBelum}
-                            className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
-                          >
-                            <Download size={14} />
-                            <span>Unduh Excel Susulan</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {mode1Stats.countBelum === 0 ? (
-                      <div className="p-14 text-center">
-                        <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3">
-                          <CheckCircle2 size={30} />
+                    {!mode1Stats.isPaketTerlaksana ? (
+                      <div className="p-12 text-center space-y-2">
+                        <div className="w-14 h-14 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center mx-auto mb-2">
+                          <Clock size={28} />
                         </div>
-                        <h4 className="font-extrabold text-base text-emerald-800">
-                          Luar Biasa! Tidak Ada Siswa yang Tertinggal
+                        <h4 className="font-extrabold text-base text-slate-800">
+                          Ujian Belum Dilaksanakan di Kelas {currentKelasObj?.nama_kelas}
                         </h4>
-                        <p className="text-xs text-slate-500 mt-1">
-                          Seluruh {mode1Stats.totalSiswa} siswa di kelas {currentKelasObj?.nama_kelas} sudah memiliki nilai pada paket ujian ini.
+                        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                          Karena seluruh siswa di kelas ini masih belum memiliki nilai (silang semua), paket ini otomatis <strong>tidak dihitung</strong> sebagai daftar tunggakan ujian susulan. Daftar susulan baru aktif setelah minimal ada peserta kelas ini yang menyelesaikan ujian.
                         </p>
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                          <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-extrabold tracking-wider">
-                            <tr>
-                              <th className="p-3.5 w-14 text-center">No</th>
-                              <th className="p-3.5">Nama Siswa</th>
-                              <th className="p-3.5">Username</th>
-                              <th className="p-3.5">Kelas</th>
-                              <th className="p-3.5 text-center">Status Saat Ini</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {filteredBelum.length === 0 ? (
-                              <tr>
-                                <td colSpan={5} className="p-8 text-center text-slate-400 font-semibold">
-                                  Nama tidak ditemukan pada daftar belum ujian.
-                                </td>
-                              </tr>
-                            ) : (
-                              filteredBelum.map((s, idx) => (
-                                <tr key={s.id} className="hover:bg-rose-50/30 transition-colors">
-                                  <td className="p-3.5 text-center font-bold text-slate-500">{idx + 1}</td>
-                                  <td className="p-3.5 font-extrabold text-slate-800">{s.nama}</td>
-                                  <td className="p-3.5 font-mono text-xs text-slate-500">@{s.username}</td>
-                                  <td className="p-3.5 font-bold text-indigo-700">
-                                    {currentKelasObj?.nama_kelas || '-'}
-                                  </td>
-                                  <td className="p-3.5 text-center">
-                                    {s.ketTipe === 'sedang' ? (
-                                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                        <Clock size={12} /> {s.ketStatus}
-                                      </span>
-                                    ) : s.ketTipe === 'online' ? (
-                                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-100 text-sky-800 border border-sky-200">
-                                        {s.ketStatus}
-                                      </span>
-                                    ) : (
-                                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200">
-                                        <XCircle size={12} /> Belum Ujian
-                                      </span>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))
+                      <>
+                        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-50/30">
+                          <p className="text-xs font-semibold text-slate-600">
+                            Menampilkan daftar siswa kelas <strong>{currentKelasObj?.nama_kelas}</strong> yang{' '}
+                            <strong className="text-rose-700">belum memiliki nilai</strong> pada paket{' '}
+                            <strong>{currentPaketObj?.nama_paket}</strong>.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleCopyWaBelum}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
+                            >
+                              {copiedKey === 'wa-belum' ? <Check size={14} /> : <Copy size={14} />}
+                              <span>{copiedKey === 'wa-belum' ? 'Tersalin ke Clipboard!' : 'Salin Daftar ke WA'}</span>
+                            </button>
+                            {mode1Stats.countBelum > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleDownloadExcelBelum}
+                                className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
+                              >
+                                <Download size={14} />
+                                <span>Unduh Excel Susulan</span>
+                              </button>
                             )}
-                          </tbody>
-                        </table>
-                      </div>
+                          </div>
+                        </div>
+
+                        {mode1Stats.countBelum === 0 ? (
+                          <div className="p-14 text-center">
+                            <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3">
+                              <CheckCircle2 size={30} />
+                            </div>
+                            <h4 className="font-extrabold text-base text-emerald-800">
+                              Luar Biasa! Tidak Ada Siswa yang Tertinggal
+                            </h4>
+                            <p className="text-xs text-slate-500 mt-1">
+                              Seluruh {mode1Stats.totalSiswa} siswa di kelas {currentKelasObj?.nama_kelas} sudah memiliki nilai pada paket ujian ini.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-extrabold tracking-wider">
+                                <tr>
+                                  <th className="p-3.5 w-14 text-center">No</th>
+                                  <th className="p-3.5">Nama Siswa</th>
+                                  <th className="p-3.5">Username</th>
+                                  <th className="p-3.5">Kelas</th>
+                                  <th className="p-3.5 text-center">Status Saat Ini</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {filteredBelum.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={5} className="p-8 text-center text-slate-400 font-semibold">
+                                      Nama tidak ditemukan pada daftar belum ujian.
+                                    </td>
+                                  </tr>
+                                ) : (
+                                  filteredBelum.map((s, idx) => (
+                                    <tr key={s.id} className="hover:bg-rose-50/30 transition-colors">
+                                      <td className="p-3.5 text-center font-bold text-slate-500">{idx + 1}</td>
+                                      <td className="p-3.5 font-extrabold text-slate-800">{s.nama}</td>
+                                      <td className="p-3.5 font-mono text-xs text-slate-500">@{s.username}</td>
+                                      <td className="p-3.5 font-bold text-indigo-700">
+                                        {currentKelasObj?.nama_kelas || '-'}
+                                      </td>
+                                      <td className="p-3.5 text-center">
+                                        {s.ketTipe === 'sedang' ? (
+                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                            <Clock size={12} /> {s.ketStatus}
+                                          </span>
+                                        ) : s.ketTipe === 'online' ? (
+                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                                            {s.ketStatus}
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                                            <XCircle size={12} /> Belum Ujian
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -1640,20 +2002,20 @@ export default function StatistikPage() {
                 Pilih Kelas untuk Melihat Rekap Semua Mapel
               </h3>
               <p className="text-sm text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed">
-                Fitur ini merangkum seluruh paket ujian untuk <strong>satu kelas</strong> sehingga Wali Kelas dapat langsung melihat siapa siswa yang belum lengkap ujiannya.
+                Fitur ini merangkum seluruh paket ujian yang sudah dilaksanakan pada <strong>satu kelas</strong>. Paket soal yang masih silang semua otomatis tidak dihitung sebagai tunggakan.
               </p>
             </div>
-          ) : isLoadingData ? (
+          ) : isLoadingKelasData ? (
             <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 p-16 text-center">
               <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
               <p className="font-bold text-slate-500 animate-pulse">
                 Menyusun matriks kehadiran seluruh paket ujian kelas...
               </p>
             </div>
-          ) : targetMatrixPakets.length === 0 ? (
+          ) : candidateMatrixPakets.length === 0 ? (
             <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 p-14 text-center">
               <p className="font-bold text-slate-600">
-                Tidak ada paket ujian {onlyPaketAktif ? 'berstatus Aktif' : ''}. Matikan centang &quot;Hanya Paket Status Aktif&quot; jika ingin melihat paket yang diarsipkan/nonaktif.
+                Tidak ada paket ujian yang ditemukan. Matikan centang &quot;Sembunyikan Arsip&quot; jika ingin melihat paket yang diarsipkan.
               </p>
             </div>
           ) : (
@@ -1664,16 +2026,24 @@ export default function StatistikPage() {
                   <span className="bg-white border border-slate-200 px-3 py-1.5 rounded-xl text-slate-700">
                     Kelas: <strong className="text-indigo-700">{currentKelasObj?.nama_kelas}</strong> ({matrixRows.length} Siswa)
                   </span>
-                  <span className="bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl text-rose-800">
-                    Belum Lengkap: <strong>{siswaNunggakList.length} Siswa</strong>
+                  <span className="bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-xl text-indigo-800">
+                    Mapel Terlaksana: <strong>{executedPaketsInScope.length} Paket</strong>
                   </span>
-                  <span className="bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-emerald-800">
-                    Sudah Lengkap Semua: <strong>{matrixRows.length - siswaNunggakList.length} Siswa</strong>
+                  {unexecutedPaketsInScope.length > 0 && (
+                    <span
+                      className="bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-xl text-slate-600"
+                      title="Paket soal yang masih silang semua (0 peserta bernilai) otomatis diabaikan dari perhitungan tunggakan"
+                    >
+                      Belum Dilaksanakan (Tidak Dihitung): <strong>{unexecutedPaketsInScope.length} Paket</strong>
+                    </span>
+                  )}
+                  <span className="bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl text-rose-800">
+                    Siswa Belum Lengkap: <strong>{siswaNunggakList.length} Siswa</strong>
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative w-full sm:w-56">
+                  <div className="relative w-full sm:w-52">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
@@ -1686,7 +2056,8 @@ export default function StatistikPage() {
                   <button
                     type="button"
                     onClick={handleCopyWaTunggakan}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
+                    disabled={executedPaketsInScope.length === 0}
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
                   >
                     {copiedKey === 'wa-matrix' ? <Check size={14} /> : <Copy size={14} />}
                     <span>{copiedKey === 'wa-matrix' ? 'Rekap Tersalin!' : 'Salin Tunggakan ke WA'}</span>
@@ -1694,7 +2065,8 @@ export default function StatistikPage() {
                   <button
                     type="button"
                     onClick={handleDownloadExcelMatriksMapel}
-                    className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
+                    disabled={displayedMatrixPakets.length === 0}
+                    className="bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95"
                   >
                     <Download size={14} />
                     <span>Unduh Excel</span>
@@ -1702,74 +2074,374 @@ export default function StatistikPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto custom-scrollbar">
-                <table className="w-full text-center border-collapse text-xs whitespace-nowrap">
-                  <thead className="bg-indigo-900 text-white uppercase font-bold tracking-wider">
-                    <tr>
-                      <th className="p-3 border border-indigo-800 w-12">No</th>
-                      <th className="p-3 border border-indigo-800 text-left min-w-[180px]">Nama Siswa</th>
-                      {targetMatrixPakets.map((p) => (
-                        <th key={p.id} className="p-3 border border-indigo-800 min-w-[110px]" title={p.nama_paket}>
-                          <div className="max-w-[140px] truncate mx-auto">{p.nama_paket}</div>
-                        </th>
-                      ))}
-                      <th className="p-3 border border-indigo-800 bg-emerald-900 text-emerald-100 w-20">Sudah</th>
-                      <th className="p-3 border border-indigo-800 bg-rose-900 text-rose-100 w-20">Belum</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {filteredMatrixRows.length === 0 ? (
+              {displayedMatrixPakets.length === 0 ? (
+                <div className="p-14 text-center space-y-3">
+                  <div className="w-14 h-14 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center mx-auto">
+                    <Clock size={28} />
+                  </div>
+                  <h4 className="font-extrabold text-base text-slate-800">
+                    Belum Ada Paket Ujian yang Dilaksanakan di Kelas {currentKelasObj?.nama_kelas}
+                  </h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                    Terdapat <strong>{unexecutedPaketsInScope.length} paket soal</strong>, namun seluruhnya masih silang semua (0 peserta bernilai) di kelas ini sehingga otomatis diabaikan dan tidak dihitung sebagai tunggakan siswa.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setHideBelumTerlaksana(false)}
+                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                  >
+                    Tampilkan kolom paket yang belum dilaksanakan
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto custom-scrollbar">
+                  <table className="w-full text-center border-collapse text-xs whitespace-nowrap">
+                    <thead className="bg-indigo-900 text-white uppercase font-bold tracking-wider">
                       <tr>
-                        <td colSpan={4 + targetMatrixPakets.length} className="p-10 text-center font-bold text-slate-400">
-                          {onlyTunggakan
-                            ? '🎉 Semua siswa di kelas ini sudah menuntaskan seluruh paket ujian!'
-                            : 'Tidak ada siswa yang sesuai pencarian.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredMatrixRows.map((r, idx) => (
-                        <tr key={r.id} className="hover:bg-slate-50 transition-colors">
-                          <td className="p-2.5 border border-slate-200 font-bold text-slate-500 bg-slate-50">
-                            {idx + 1}
-                          </td>
-                          <td className="p-2.5 border border-slate-200 text-left font-extrabold text-slate-800">
-                            {r.nama}
-                          </td>
-                          {r.cells.map((c: any, cIdx: number) => (
-                            <td
-                              key={cIdx}
+                        <th className="p-3 border border-indigo-800 w-12">No</th>
+                        <th className="p-3 border border-indigo-800 text-left min-w-[180px]">Nama Siswa</th>
+                        {displayedMatrixPakets.map((p) => {
+                          const terlaksana = Boolean(paketExecutionSummary[p.id]?.isTerlaksana);
+                          return (
+                            <th
+                              key={p.id}
                               className={clsx(
-                                'p-2 border border-slate-200 font-bold',
-                                c.sudah ? 'bg-emerald-50/70 text-emerald-800' : 'bg-rose-50 text-rose-600'
+                                'p-3 border min-w-[115px]',
+                                terlaksana ? 'border-indigo-800 bg-indigo-900' : 'border-slate-600 bg-slate-600 text-slate-200'
                               )}
+                              title={
+                                terlaksana
+                                  ? p.nama_paket
+                                  : `${p.nama_paket} — Belum dilaksanakan (tidak dihitung tunggakan)`
+                              }
                             >
-                              {c.sudah ? (
-                                <span>✓ {formatBobot(c.skor)}</span>
-                              ) : (
-                                <span className="text-[11px] font-extrabold">✗ Belum</span>
+                              <div className="max-w-[150px] truncate mx-auto">{p.nama_paket}</div>
+                              {!terlaksana && (
+                                <div className="text-[9px] font-semibold text-amber-200 normal-case mt-0.5">
+                                  ⏳ Belum Dilaksanakan
+                                </div>
                               )}
-                            </td>
-                          ))}
-                          <td className="p-2.5 border border-slate-200 font-black text-emerald-700 bg-emerald-50/40">
-                            {r.sudahCount}
-                          </td>
-                          <td
-                            className={clsx(
-                              'p-2.5 border border-slate-200 font-black',
-                              r.belumCount > 0 ? 'bg-rose-100 text-rose-700' : 'text-slate-400'
-                            )}
-                          >
-                            {r.belumCount}
+                            </th>
+                          );
+                        })}
+                        <th className="p-3 border border-indigo-800 bg-emerald-900 text-emerald-100 w-20">
+                          Sudah
+                        </th>
+                        <th
+                          className="p-3 border border-indigo-800 bg-rose-900 text-rose-100 w-20"
+                          title="Hanya menghitung paket ujian yang sudah dilaksanakan di kelas ini"
+                        >
+                          Belum
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredMatrixRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={4 + displayedMatrixPakets.length} className="p-10 text-center font-bold text-slate-400">
+                            {onlyTunggakan
+                              ? '🎉 Semua siswa di kelas ini sudah menuntaskan seluruh paket ujian yang telah dilaksanakan!'
+                              : 'Tidak ada siswa yang sesuai pencarian.'}
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      ) : (
+                        filteredMatrixRows.map((r, idx) => (
+                          <tr key={r.id} className="hover:bg-slate-50 transition-colors">
+                            <td className="p-2.5 border border-slate-200 font-bold text-slate-500 bg-slate-50">
+                              {idx + 1}
+                            </td>
+                            <td className="p-2.5 border border-slate-200 text-left font-extrabold text-slate-800">
+                              {r.nama}
+                            </td>
+                            {r.cells.map((c: any, cIdx: number) => (
+                              <td
+                                key={cIdx}
+                                className={clsx(
+                                  'p-2 border border-slate-200 font-bold',
+                                  c.sudah
+                                    ? 'bg-emerald-50/70 text-emerald-800'
+                                    : !c.isTerlaksana
+                                      ? 'bg-slate-50 text-slate-400'
+                                      : 'bg-rose-50 text-rose-600'
+                                )}
+                              >
+                                {c.sudah ? (
+                                  <span>✓ {formatBobot(c.skor)}</span>
+                                ) : !c.isTerlaksana ? (
+                                  <span className="text-[10px] font-semibold italic text-slate-400">
+                                    ⏳ Blm Ujian
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-extrabold">✗ Belum</span>
+                                )}
+                              </td>
+                            ))}
+                            <td className="p-2.5 border border-slate-200 font-black text-emerald-700 bg-emerald-50/40">
+                              {r.sudahCount}
+                            </td>
+                            <td
+                              className={clsx(
+                                'p-2.5 border border-slate-200 font-black',
+                                r.belumCount > 0 ? 'bg-rose-100 text-rose-700' : 'text-slate-400'
+                              )}
+                            >
+                              {r.belumCount}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </>
+      )}
+
+      {/* ================= MODAL FITUR AI ANALISIS SISWA BELUM SELESAI ================= */}
+      {isAiModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* Header Modal AI */}
+            <div className="px-5 py-4 bg-gradient-to-r from-purple-700 via-indigo-700 to-blue-700 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-white/15 rounded-xl">
+                  <Sparkles size={20} />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base sm:text-lg leading-tight">
+                    AI Analisis Siswa Belum Selesai — Kelas {currentKelasObj?.nama_kelas}
+                  </h3>
+                  <p className="text-[11px] text-indigo-100 font-medium">
+                    Paket soal yang masih silang semua otomatis diabaikan karena ujian belum dilaksanakan
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAiModalOpen(false)}
+                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Body Modal AI */}
+            <div className="p-5 overflow-y-auto space-y-4 custom-scrollbar flex-1">
+              {/* Pengaturan Cakupan & Mesin AI */}
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                      Cakupan Analisis Kelas {currentKelasObj?.nama_kelas}
+                    </label>
+                    <select
+                      value={aiScope}
+                      onChange={(e) => {
+                        setAiScope(e.target.value as 'semua_terlaksana' | 'paket_aktif');
+                        setAiResult(null);
+                        setAiError('');
+                      }}
+                      disabled={isAiLoading}
+                      className="w-full border border-slate-300 bg-white p-2.5 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
+                    >
+                      <option value="semua_terlaksana">
+                        Seluruh Paket yang Sudah Dilaksanakan ({executedPaketsInScope.length} Paket)
+                      </option>
+                      {selectedPaket && currentPaketObj && (
+                        <option value="paket_aktif">
+                          Khusus Paket Terpilih: {currentPaketObj.nama_paket}
+                        </option>
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                      Mesin Kecerdasan Buatan (AI)
+                    </label>
+                    <select
+                      value={aiEngine}
+                      onChange={(e) => setAiEngine(e.target.value as 'auto' | 'groq' | 'gemini')}
+                      disabled={isAiLoading}
+                      className="w-full border border-slate-300 bg-white p-2.5 rounded-lg text-xs font-bold text-slate-800 outline-none focus:border-indigo-500"
+                    >
+                      <option value="auto">⚡ Otomatis (Groq Kilat + Cadangan Gemini)</option>
+                      <option value="groq">🚀 Groq AI</option>
+                      <option value="gemini">🌟 Google Gemini</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                    <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                      ✓ Paket Dihitung:{' '}
+                      {aiScope === 'paket_aktif' && selectedPaket
+                        ? mode1Stats.isPaketTerlaksana
+                          ? '1 Paket'
+                          : '0 Paket'
+                        : `${executedPaketsInScope.length} Paket`}
+                    </span>
+                    <span className="bg-slate-200/70 text-slate-600 px-2.5 py-1 rounded-lg">
+                      ⏳ Diabaikan (Silang Semua): {unexecutedPaketsInScope.length} Paket
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRunAiAnalysis()}
+                    disabled={isAiLoading}
+                    className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white px-4 py-2 rounded-xl font-extrabold text-xs flex items-center gap-2 shadow-sm transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Sparkles size={14} className={clsx(isAiLoading && 'animate-spin')} />
+                    <span>{isAiLoading ? 'AI Sedang Menganalisis...' : aiResult ? 'Analisis Ulang AI' : 'Mulai Analisis AI'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Pesan Error / Info Paket Belum Dilaksanakan */}
+              {aiError && (
+                <div className="bg-amber-50 border border-amber-300 text-amber-900 p-4 rounded-xl text-xs font-bold flex items-start gap-2.5 leading-relaxed">
+                  <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                  <span>{aiError}</span>
+                </div>
+              )}
+
+              {/* Loading Skeleton */}
+              {isAiLoading && (
+                <div className="p-10 text-center space-y-3">
+                  <div className="w-10 h-10 border-4 border-purple-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                  <p className="text-xs font-bold text-purple-800 animate-pulse">
+                    AI sedang menyaring paket terlaksana & memetakan siswa kelas {currentKelasObj?.nama_kelas} yang belum selesai...
+                  </p>
+                </div>
+              )}
+
+              {/* Hasil Analisis AI */}
+              {!isAiLoading && aiResult && (
+                <div className="space-y-4 animate-in fade-in duration-200">
+                  {/* Ringkasan Kondisi Kelas */}
+                  <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-800">
+                        📊 Ringkasan Analisis Kelas
+                      </span>
+                      {aiProviderUsed && (
+                        <span className="text-[10px] font-bold bg-white text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                          Diproses oleh: {aiProviderUsed}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-800 font-medium leading-relaxed">
+                      {aiResult.ringkasan}
+                    </p>
+                  </div>
+
+                  {/* Daftar Prioritas Siswa Belum Selesai */}
+                  {aiResult.prioritas_siswa && aiResult.prioritas_siswa.length > 0 && (
+                    <div className="border border-slate-200 rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 text-xs font-extrabold text-slate-800">
+                        🎯 Pemetaan Siswa Belum Selesai ({aiResult.prioritas_siswa.length} Siswa)
+                      </div>
+                      <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto custom-scrollbar">
+                        {aiResult.prioritas_siswa.map((item, idx) => {
+                          const tLower = (item.tingkat || '').toLowerCase();
+                          const isHigh = tLower.includes('tinggi') || (item.jumlah_belum ?? 0) >= 2;
+                          const isTech = tLower.includes('teknis') || tLower.includes('cek');
+                          return (
+                            <div key={idx} className="p-3.5 bg-white hover:bg-slate-50/70 space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-extrabold text-xs sm:text-sm text-slate-800">
+                                  {idx + 1}. {item.nama}
+                                </span>
+                                <span
+                                  className={clsx(
+                                    'px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border',
+                                    isHigh
+                                      ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                      : isTech
+                                        ? 'bg-sky-100 text-sky-800 border-sky-200'
+                                        : 'bg-amber-100 text-amber-800 border-amber-200'
+                                  )}
+                                >
+                                  {item.tingkat || 'Perlu Susulan'} • {item.jumlah_belum || item.daftar_paket?.length || 1} Mapel
+                                </span>
+                              </div>
+                              {Array.isArray(item.daftar_paket) && item.daftar_paket.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {item.daftar_paket.map((pk, pIdx) => (
+                                    <span
+                                      key={pIdx}
+                                      className="text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded"
+                                    >
+                                      ✗ {pk}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {item.catatan && (
+                                <p className="text-xs text-slate-600 font-medium pt-0.5">{item.catatan}</p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Rekomendasi Tindak Lanjut */}
+                  {aiResult.rekomendasi && aiResult.rekomendasi.length > 0 && (
+                    <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                        💡 Rekomendasi Tindak Lanjut Wali Kelas / Panitia
+                      </h4>
+                      <ul className="list-disc ml-4 space-y-1 text-xs text-slate-700 font-medium">
+                        {aiResult.rekomendasi.map((rek, rIdx) => (
+                          <li key={rIdx}>{rek}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Draft Pesan WhatsApp Buatan AI */}
+                  {aiResult.pesan_wa && (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                          📲 Pesan Pengumuman WhatsApp Siap Kirim
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(aiResult.pesan_wa, 'wa-ai')}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer"
+                        >
+                          {copiedKey === 'wa-ai' ? <Check size={13} /> : <Copy size={13} />}
+                          <span>{copiedKey === 'wa-ai' ? 'Pesan WA Tersalin!' : 'Salin Pesan WA'}</span>
+                        </button>
+                      </div>
+                      <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700 bg-white p-3 rounded-lg border border-slate-200 leading-relaxed">
+                        {aiResult.pesan_wa}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Footer Modal AI */}
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsAiModalOpen(false)}
+                className="bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs px-5 py-2 rounded-xl transition cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
