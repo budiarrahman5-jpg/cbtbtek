@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { 
   LayoutDashboard, Users, Package, Archive, 
-  FileText, PlusCircle, Trophy, PieChart, 
+  FileText, PlusCircle, Trophy, PieChart, TrendingUp,
   Settings, Server, Menu, X, LogOut, ChevronRight, MonitorPlay, Bell
 } from 'lucide-react';
 import clsx from 'clsx';
@@ -22,7 +22,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [waliKelasNames, setWaliKelasNames] = useState<string[]>([]);
   const [isCheckingAccess, setIsCheckingAccess] = useState(true);
 
-  const WALI_ALLOWED_PATHS = ['/admin', '/admin/pantau', '/admin/hasil', '/admin/analisis'];
+  const WALI_ALLOWED_PATHS = ['/admin', '/admin/pantau', '/admin/hasil', '/admin/analisis', '/admin/statistik'];
 
   const updateFavicon = (url: string) => {
     if (typeof document === 'undefined') return;
@@ -124,6 +124,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           };
           localStorage.setItem('cbt_user', JSON.stringify(updatedUser));
           setUser(updatedUser);
+          window.dispatchEvent(new Event('cbt_wali_synced'));
 
           if (isWali && allKelas) {
             const names = allKelas
@@ -253,6 +254,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'Tambah Soal', path: '/admin/tambah-soal', icon: PlusCircle },
     { name: 'Hasil Ujian', path: '/admin/hasil', icon: Trophy },
     { name: 'Analisis Soal', path: '/admin/analisis', icon: PieChart },
+    { name: 'Statistik', path: '/admin/statistik', icon: TrendingUp },
     { name: 'Pengaturan', path: '/admin/pengaturan', icon: Settings },
   ];
 
