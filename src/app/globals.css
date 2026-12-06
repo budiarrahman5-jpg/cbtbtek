@@ -68,3 +68,32 @@ body {
   scrollbar-width: thin;
   scrollbar-color: #94a3b8 #f1f5f9;
 }
+
+/* Standar Tampilan Soal & Opsi Jawaban: Rata Kiri & Kata Utuh (Anti Terpotong Tengah Kata) */
+.cbt-soal-content,
+.cbt-soal-content p,
+.cbt-soal-content li,
+.cbt-soal-content blockquote,
+.cbt-soal-content div:not(.katex):not(.katex *) {
+  text-align: left !important;
+  word-break: normal !important;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  hyphens: none !important;
+  -webkit-hyphens: none !important;
+  -ms-hyphens: none !important;
+}
+
+.cbt-soal-content span:not(.katex):not(.katex *),
+.cbt-soal-content strong,
+.cbt-soal-content b,
+.cbt-soal-content em,
+.cbt-soal-content i,
+.cbt-soal-content u,
+.cbt-soal-content sub,
+.cbt-soal-content sup {
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  word-wrap: normal !important;
+  hyphens: none !important;
+}

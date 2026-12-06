@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
-import { normalizeSoalList, normalizeBenarSalahKey, formatBobot, getSoalBobot } from '@/lib/soal-helper';
+import { normalizeSoalList, normalizeBenarSalahKey, formatBobot, formatSoalHtml, getSoalBobot } from '@/lib/soal-helper';
 import { Archive, Edit, Trash2, Eye, X, XCircle, CheckCircle2, Package } from 'lucide-react';
 
 export default function BankSoalPage() {
@@ -160,8 +160,8 @@ export default function BankSoalPage() {
                     </div>
 
                     <div 
-                      className="prose prose-slate max-w-none mb-6 font-medium text-slate-800"
-                      dangerouslySetInnerHTML={{ __html: soal.pertanyaan }}
+                      className="cbt-soal-content text-left prose prose-slate max-w-none mb-6 font-medium text-slate-800"
+                      dangerouslySetInnerHTML={{ __html: formatSoalHtml(soal.pertanyaan) }}
                     />
 
                     {/* Render Opsi untuk PG & PG Kompleks */}
@@ -186,8 +186,8 @@ export default function BankSoalPage() {
                               <div className={`mt-0.5 w-6 h-6 rounded flex items-center justify-center font-bold text-xs shrink-0 ${isKey ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'}`}>
                                 {opt.toUpperCase()}
                               </div>
-                              <div className="flex-1 overflow-hidden">
-                                <div dangerouslySetInnerHTML={{ __html: text }} className={`prose prose-sm max-w-none ${isKey ? 'text-emerald-900 font-medium' : 'text-slate-700'}`} />
+                              <div className="flex-1 min-w-0 overflow-hidden">
+                                <div dangerouslySetInnerHTML={{ __html: formatSoalHtml(text) }} className={`cbt-soal-content text-left prose prose-sm max-w-none ${isKey ? 'text-emerald-900 font-medium' : 'text-slate-700'}`} />
                               </div>
                               {isKey && <CheckCircle2 className="text-emerald-500 shrink-0" size={20} />}
                             </div>
@@ -249,9 +249,9 @@ export default function BankSoalPage() {
                                 const r = rData.find((x:any) => x.id === k.responsId);
                                 return (
                                   <div key={idx} className="flex flex-col md:flex-row md:items-center gap-2 bg-white p-2.5 rounded-lg shadow-xs border border-blue-200 text-sm">
-                                    <div className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: p?.text || '?'}} />
+                                    <div className="flex-1 cbt-soal-content text-left p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: formatSoalHtml(p?.text || '?')}} />
                                     <span className="hidden md:inline font-black text-blue-600">{'->'}</span>
-                                    <div className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: r?.text || '?'}} />
+                                    <div className="flex-1 cbt-soal-content text-left p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: formatSoalHtml(r?.text || '?')}} />
                                   </div>
                                 );
                               });

@@ -9,6 +9,7 @@ import {
   sanitizeBobotInput,
   parseBobot,
   formatBobot,
+  formatSoalHtml,
   getSoalBobot,
   updateSoalSkorMassal,
 } from '@/lib/soal-helper';
@@ -303,7 +304,7 @@ export default function KelolaSoalPage() {
                       <td className="p-3 text-gray-600 font-semibold">{s.paket_soal && s.paket_soal.length > 0 ? s.paket_soal.map((ps: any) => ps.paket?.nama_paket).filter(Boolean).join(', ') : '-'}</td>
                       <td className="p-3 font-bold text-blue-800"><span className="bg-blue-100 px-2 py-1 rounded whitespace-nowrap">{s.tipe}</span></td>
                       <td className="p-3 text-gray-800">
-                        <div className="line-clamp-2 max-w-md font-medium" dangerouslySetInnerHTML={{ __html: s.pertanyaan }} />
+                        <div className="cbt-soal-content text-left line-clamp-2 max-w-md font-medium" dangerouslySetInnerHTML={{ __html: formatSoalHtml(s.pertanyaan) }} />
                         {(s.tipe === 'PG' || s.tipe === 'PG Kompleks') && (
                           <div className="flex flex-wrap gap-1 mt-1.5">
                             {filledOptions.length > 0 ? (
@@ -400,8 +401,8 @@ export default function KelolaSoalPage() {
                   </span>
                 </div>
                 <div 
-                  className="prose prose-slate max-w-none mb-6 font-medium text-slate-800"
-                  dangerouslySetInnerHTML={{ __html: previewSoal.pertanyaan }}
+                  className="cbt-soal-content text-left prose prose-slate max-w-none mb-6 font-medium text-slate-800"
+                  dangerouslySetInnerHTML={{ __html: formatSoalHtml(previewSoal.pertanyaan) }}
                 />
                 {(previewSoal.tipe === 'PG' || previewSoal.tipe === 'PG Kompleks') && (
                   <div className="space-y-3 mt-4 ml-2">
@@ -421,8 +422,8 @@ export default function KelolaSoalPage() {
                           <div className={`mt-0.5 w-6 h-6 rounded flex items-center justify-center font-bold text-xs shrink-0 ${isKey ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'}`}>
                             {opt.toUpperCase()}
                           </div>
-                          <div className="flex-1 overflow-hidden">
-                            <div dangerouslySetInnerHTML={{ __html: text }} className={`prose prose-sm max-w-none ${isKey ? 'text-emerald-900 font-medium' : 'text-slate-700'}`} />
+                          <div className="flex-1 min-w-0 overflow-hidden">
+                            <div dangerouslySetInnerHTML={{ __html: formatSoalHtml(text) }} className={`cbt-soal-content text-left prose prose-sm max-w-none ${isKey ? 'text-emerald-900 font-medium' : 'text-slate-700'}`} />
                           </div>
                           {isKey && <CheckCircle2 className="text-emerald-500 shrink-0" size={20} />}
                         </div>
@@ -480,9 +481,9 @@ export default function KelolaSoalPage() {
                             const r = rData.find((x:any) => x.id === k.responsId);
                             return (
                               <div key={idx} className="flex flex-col md:flex-row md:items-center gap-2 bg-white p-2.5 rounded-lg shadow-xs border border-blue-200 text-sm">
-                                <div className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: p?.text || '?'}} />
+                                <div className="flex-1 cbt-soal-content text-left p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: formatSoalHtml(p?.text || '?')}} />
                                 <span className="hidden md:inline font-black text-blue-600">{'->'}</span>
-                                <div className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: r?.text || '?'}} />
+                                <div className="flex-1 cbt-soal-content text-left p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-950 font-bold [&_*]:text-slate-950" dangerouslySetInnerHTML={{__html: formatSoalHtml(r?.text || '?')}} />
                               </div>
                             );
                           });

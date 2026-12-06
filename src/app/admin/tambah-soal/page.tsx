@@ -2834,7 +2834,8 @@ export default function TambahSoalPage() {
 
       {/* KaTeX CSS Global untuk render */}
       <style dangerouslySetInnerHTML={{__html: `
-        .ql-editor { font-size: 16px; font-family: inherit; }
+        .ql-editor { font-size: 16px; font-family: inherit; text-align: left; word-break: normal; overflow-wrap: break-word; hyphens: none; }
+        .ql-editor p, .ql-editor li { text-align: left; word-break: normal; hyphens: none; }
         .ql-editor img { max-width: 100%; height: auto; border-radius: 8px; }
       `}} />
     </div>

@@ -8,6 +8,7 @@ import {
   isBenarSalahJawabBenar,
   getSoalBobot,
   formatBobot,
+  formatSoalHtml,
   roundBobot,
   sanitizeBobotInput,
   parseSkorValue,
@@ -1310,7 +1311,7 @@ export default function HasilUjianPage() {
                                    <span className="bg-slate-100 text-slate-600 font-black px-3 py-1 rounded-lg text-sm">No. {i+1}</span>
                                    <span className="bg-indigo-50 text-indigo-700 text-xs font-bold px-2.5 py-1 rounded-md uppercase tracking-wider">{soal.tipe}</span>
                                  </div>
-                                 <div className="font-semibold text-slate-800 prose prose-sm max-w-none prose-p:my-1" dangerouslySetInnerHTML={{__html: soal.pertanyaan}} />
+                                 <div className="cbt-soal-content text-left font-semibold text-slate-800 prose prose-sm max-w-none prose-p:my-1" dangerouslySetInnerHTML={{__html: formatSoalHtml(soal.pertanyaan)}} />
                               </div>
                               <div className="flex flex-col items-end gap-2 bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 min-w-[140px] w-full sm:w-auto">
                                  <label className="text-xs font-bold text-indigo-400 uppercase tracking-wider">Skor Diperoleh</label>
@@ -1340,7 +1341,7 @@ export default function HasilUjianPage() {
                            {soal.kunci && (
                              <div className="mb-4 text-sm bg-emerald-50/50 p-4 rounded-xl border border-emerald-100">
                                 <span className="font-bold text-emerald-700 block mb-1 text-xs uppercase tracking-wider flex items-center gap-1"><CheckSquare size={14}/> Kunci Jawaban Indikator</span> 
-                                <div className="text-emerald-900 font-medium overflow-x-auto" dangerouslySetInnerHTML={{__html: typeof soal.kunci === 'object' ? JSON.stringify(soal.kunci) : soal.kunci}} />
+                                <div className="cbt-soal-content text-left text-emerald-900 font-medium overflow-x-auto" dangerouslySetInnerHTML={{__html: formatSoalHtml(typeof soal.kunci === 'object' ? JSON.stringify(soal.kunci) : soal.kunci)}} />
                              </div>
                            )}
 

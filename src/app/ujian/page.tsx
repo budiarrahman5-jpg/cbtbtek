@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { normalizeSoalList, isBenarSalahJawabBenar, normalizeBenarSalahKey, getSoalBobot, formatBobot, roundBobot } from '@/lib/soal-helper';
+import { normalizeSoalList, isBenarSalahJawabBenar, normalizeBenarSalahKey, getSoalBobot, formatBobot, roundBobot, formatSoalHtml } from '@/lib/soal-helper';
 import { Laptop, Clock, Grid, ChevronLeft, ChevronRight, ChevronDown, HelpCircle, CheckCircle2, Link2, Lock, Maximize2, ShieldAlert, ShieldCheck, Trophy, Award, Sparkles, AlertTriangle, AlertCircle, Home, Check, ArrowRight, BookOpen, Eye, X, XCircle, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import clsx from 'clsx';
 import 'katex/dist/katex.min.css';
@@ -207,7 +207,7 @@ const JodohkanInteractive = ({
 
   const proseClass = clsx(
     cardFontClass,
-    "jodohkan-text max-w-none break-normal leading-snug sm:leading-relaxed select-text",
+    "jodohkan-text cbt-soal-content text-left max-w-none break-normal leading-snug sm:leading-relaxed select-text",
     "text-slate-950 font-bold",
     "[&_*]:text-slate-950 [&_p]:text-slate-950 [&_span]:text-slate-950 [&_strong]:text-slate-950 [&_div]:text-slate-950",
     "[&_img]:max-h-16 sm:[&_img]:max-h-24 md:[&_img]:max-h-32 [&_img]:w-auto [&_img]:mx-auto [&_img]:object-contain [&_img]:rounded-md [&_img]:shadow-sm",
@@ -392,7 +392,7 @@ const JodohkanInteractive = ({
 
                     {/* Konten Soal */}
                     <div 
-                      dangerouslySetInnerHTML={{ __html: p.text }} 
+                      dangerouslySetInnerHTML={{ __html: formatSoalHtml(p.text) }} 
                       className={clsx(proseClass, "flex-1 mr-2 sm:mr-3 text-slate-950 font-bold")} 
                     />
 
@@ -488,7 +488,7 @@ const JodohkanInteractive = ({
 
                     {/* Konten Teks Respons */}
                     <div 
-                      dangerouslySetInnerHTML={{ __html: r.text }} 
+                      dangerouslySetInnerHTML={{ __html: formatSoalHtml(r.text) }} 
                       className={clsx(proseClass, "flex-1 ml-2 sm:ml-3 text-slate-950 font-bold")} 
                     />
                   </div>
@@ -523,7 +523,7 @@ const JodohkanInteractive = ({
                     <span className="flex-shrink-0 w-6 h-6 rounded-full bg-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs">
                       {idx + 1}
                     </span>
-                    <div dangerouslySetInnerHTML={{ __html: p.text }} className={clsx(proseClass, "flex-1 text-slate-950 font-bold")} />
+                    <div dangerouslySetInnerHTML={{ __html: formatSoalHtml(p.text) }} className={clsx(proseClass, "flex-1 text-slate-950 font-bold")} />
                   </div>
 
                   {/* Dropdown Pemilihan Respons */}
@@ -1824,16 +1824,32 @@ export default function UjianPage() {
   const soalAktif = soalList[indexSoal];
   const isTimeCritical = sisaWaktu < 300; 
 
-  // Global styles for rich text
+  // Global styles for rich text (rata kiri & jaga kata tetap utuh tanpa memotong tengah kata)
   const richTextGlobalStyles = `
     .prose img { max-width: 100%; border-radius: 8px; cursor: zoom-in; transition: transform 0.2s, filter 0.2s; }
     .prose img:hover { filter: brightness(0.96); }
     .prose p { margin-top: 0; margin-bottom: 1em; }
     .prose p:last-child { margin-bottom: 0; }
-    .prose, .prose * {
-      word-break: normal;
-      overflow-wrap: anywhere;
-      hyphens: none;
+    .prose,
+    .prose p,
+    .prose li,
+    .prose blockquote,
+    .prose div:not(.katex):not(.katex *) {
+      text-align: left !important;
+      word-break: normal !important;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+      hyphens: none !important;
+    }
+    .prose span:not(.katex):not(.katex *),
+    .prose strong,
+    .prose b,
+    .prose em,
+    .prose i,
+    .prose u {
+      word-break: normal !important;
+      overflow-wrap: normal !important;
+      hyphens: none !important;
     }
     /* Pastikan seluruh teks di kartu soal menjodohkan selalu hitam pekat & berbobot jelas */
     .jodohkan-card,
@@ -1966,8 +1982,8 @@ export default function UjianPage() {
             className="flex-1 min-h-0 overflow-y-auto p-4 md:p-8 space-y-6 scroll-smooth custom-scrollbar"
           >
             <div 
-              className={`${fontQuestionClass} text-slate-800 font-medium prose prose-slate max-w-none break-normal leading-relaxed prose-p:my-2`}
-              dangerouslySetInnerHTML={{ __html: soalAktif.pertanyaan }} 
+              className={`${fontQuestionClass} cbt-soal-content text-left text-slate-800 font-medium prose prose-slate max-w-none break-normal leading-relaxed prose-p:my-2`}
+              dangerouslySetInnerHTML={{ __html: formatSoalHtml(soalAktif.pertanyaan) }} 
             />
             
             {/* Pilihan Ganda */}
@@ -2026,10 +2042,10 @@ export default function UjianPage() {
                           {opt.toUpperCase()}.
                         </span>
                         <div 
-                          dangerouslySetInnerHTML={{ __html: soalAktif[key] }} 
+                          dangerouslySetInnerHTML={{ __html: formatSoalHtml(soalAktif[key]) }} 
                           className={clsx(
                             fontOptionClass,
-                            "flex-1 prose prose-slate max-w-none break-normal min-w-0 leading-relaxed",
+                            "flex-1 cbt-soal-content text-left prose prose-slate max-w-none break-normal min-w-0 leading-relaxed",
                             isSelected ? "text-indigo-900 font-bold" : "text-slate-700"
                           )} 
                         />
@@ -2725,8 +2741,8 @@ export default function UjianPage() {
 
                     {/* Pertanyaan */}
                     <div 
-                      className="text-slate-800 font-semibold text-sm md:text-base mb-4 prose prose-sm max-w-none"
-                      dangerouslySetInnerHTML={{ __html: soal.pertanyaan }} 
+                      className="cbt-soal-content text-left text-slate-800 font-semibold text-sm md:text-base mb-4 prose prose-sm max-w-none"
+                      dangerouslySetInnerHTML={{ __html: formatSoalHtml(soal.pertanyaan) }} 
                     />
 
                     {/* Jawaban Siswa */}
@@ -2763,8 +2779,8 @@ export default function UjianPage() {
                         <span className="font-bold block uppercase text-[10px] tracking-wider mb-1 text-emerald-700 flex items-center gap-1">
                           <CheckCircle2 size={12} /> Kunci Jawaban / Indikator Penilaian:
                         </span>
-                        <div className="font-bold" dangerouslySetInnerHTML={{
-                          __html: typeof soal.kunci === 'object' ? JSON.stringify(soal.kunci) : soal.kunci
+                        <div className="cbt-soal-content text-left font-bold" dangerouslySetInnerHTML={{
+                          __html: formatSoalHtml(typeof soal.kunci === 'object' ? JSON.stringify(soal.kunci) : soal.kunci)
                         }} />
                       </div>
                     )}

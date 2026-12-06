@@ -103,6 +103,51 @@ export function formatBobot(val: any): string {
   return String(roundBobot(num, 3)).replace('.', ',');
 }
 
+/**
+ * Menormalisasi HTML konten soal & opsi jawaban agar:
+ * 1. Selalu rata kiri (menghapus class ql-align-justify, align="justify", & text-align: justify).
+ * 2. Mengubah non-breaking space (&nbsp; / \u00A0) antar kata menjadi spasi normal agar kata utuh
+ *    (misal "kecepatan") pindah ke baris bawah secara utuh dan tidak pernah terpotong di tengah kata.
+ * 3. Menghapus soft-hyphen (&shy; / \u00AD) bawaan copy-paste PDF/Word tanpa menyentuh atribut <img src="..."> atau rumus KaTeX.
+ */
+export function formatSoalHtml(rawHtml: any): string {
+  if (rawHtml === undefined || rawHtml === null) return '';
+  const str = String(rawHtml);
+  if (!str) return '';
+
+  // Pertahankan paragraf kosong sengaja (<p>&nbsp;</p>) menjadi <p><br></p>
+  const withBlankParagraphs = str.replace(
+    /<p>(\s*(?:&nbsp;|&#160;|&#xa0;|\u00A0)\s*)<\/p>/gi,
+    '<p><br></p>'
+  );
+
+  // Pisahkan tag HTML (<...>) dan teks murni di luar tag agar <img src="data:..."> 100% aman
+  const parts = withBlankParagraphs.split(/(<[^>]+>)/g);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+
+    if (i % 2 === 1) {
+      // Bagian Tag HTML (<...>) — lewati tag <img ...> atau penutup </...> tanpa proses
+      if (/^<(?:\/|img\b)/i.test(part)) continue;
+
+      parts[i] = part
+        .replace(/\bql-align-justify\b/g, '')
+        .replace(/\bql-align-right\b/g, '')
+        .replace(/\s+align\s*=\s*["'](?:justify|right)["']/gi, '')
+        .replace(/text-align\s*:\s*justify/gi, 'text-align: left')
+        .replace(/word-break\s*:\s*break-all/gi, 'word-break: normal');
+    } else {
+      // Bagian Teks Murni di luar tag HTML
+      parts[i] = part
+        .replace(/(?:&nbsp;|&#160;|&#xa0;|\u00A0)/gi, ' ')
+        .replace(/(?:&shy;|&#173;|\u00AD)/gi, '');
+    }
+  }
+
+  return parts.join('');
+}
+
 export function extractBobotMarker(gambarUrl: any): number | null {
   if (typeof gambarUrl !== 'string' || !gambarUrl) return null;
   const m = gambarUrl.match(/__BOBOT:([0-9]+(?:\.[0-9]+)?)__/);
