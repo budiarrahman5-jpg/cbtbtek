@@ -232,7 +232,48 @@ export default function PantauSiswaPage() {
     setModalHentiPaksa(prev => ({ ...prev, isProcessing: true }));
 
     try {
-      // 1. Ambil butir-butir soal dari paket ujian
+      // 0. PENGAMAN ANTI-TIMPA: Cek terlebih dahulu apakah siswa SUDAH menyelesaikan ujian & punya hasil di database!
+      const { data: existingHasil } = await supabase
+        .from('hasil')
+        .select('id, skor_akhir, detail_jawaban')
+        .eq('user_id', s.id)
+        .eq('paket_id', paketId)
+        .maybeSingle();
+
+      if (existingHasil) {
+        await supabase
+          .from('users')
+          .update({
+            status_ujian: 'Selesai',
+            status_login: '0',
+            jawaban_sementara: {},
+            sisa_waktu: null,
+            paket_aktif_id: null
+          })
+          .eq('id', s.id);
+
+        setModalHentiPaksa({ isOpen: false, siswa: null, paketId: '', isProcessing: false });
+        await fetchData(false);
+        alert(
+          `ℹ️ Peserta "${s.nama}" ternyata SUDAH menyelesaikan ujian sebelumnya!\n\n• Skor Akhir Asli: ${existingHasil.skor_akhir}\n• Nilai asli siswa tetap dipertahankan (TIDAK ditimpa) dan statusnya telah disinkronkan menjadi Selesai.`
+        );
+        return;
+      }
+
+      // 1. Ambil jawaban_sementara & sisa_waktu TERBARU langsung dari database (jangan hanya mengandalkan state lama di layar)
+      const { data: freshUserRow } = await supabase
+        .from('users')
+        .select('jawaban_sementara, sisa_waktu')
+        .eq('id', s.id)
+        .maybeSingle();
+
+      const freshJawaban =
+        freshUserRow?.jawaban_sementara && Object.keys(freshUserRow.jawaban_sementara).length > 0
+          ? freshUserRow.jawaban_sementara
+          : (s.jawaban_sementara || {});
+      const freshSisaWaktu = freshUserRow?.sisa_waktu ?? s.sisa_waktu ?? 0;
+
+      // 2. Ambil butir-butir soal dari paket ujian
       const { data: pSoalData, error: errSoal } = await supabase
         .from('paket_soal')
         .select('soal(*)')
@@ -241,7 +282,7 @@ export default function PantauSiswaPage() {
       if (errSoal) throw errSoal;
 
       const soalList = normalizeSoalList((pSoalData || []).map((r: any) => r.soal));
-      const jawaban = s.jawaban_sementara || {};
+      const jawaban = freshJawaban;
 
       // 2. Kalkulasi Skor Siswa secara presisi
       let totalSkorBenar = 0;
@@ -303,39 +344,19 @@ export default function PantauSiswaPage() {
       const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
       const statusKoreksi = hasEssayOrIsian ? 'Menunggu Koreksi' : 'Selesai';
 
-      // 3. Simpan / Perbarui Hasil ke tabel 'hasil'
-      const { data: existingHasil } = await supabase
+      // 3. Simpan Hasil ke tabel 'hasil' (sudah dipastikan belum ada hasil sebelumnya)
+      const { error: errInsertHasil } = await supabase
         .from('hasil')
-        .select('id')
-        .eq('user_id', s.id)
-        .eq('paket_id', paketId)
-        .maybeSingle();
-
-      if (existingHasil) {
-        const { error: errUpdateHasil } = await supabase
-          .from('hasil')
-          .update({
-            waktu_sisa: s.sisa_waktu || 0,
-            detail_jawaban: jawaban,
-            skor_akhir: skorAkhir,
-            status_koreksi: statusKoreksi
-          })
-          .eq('id', existingHasil.id);
-        if (errUpdateHasil) throw errUpdateHasil;
-      } else {
-        const { error: errInsertHasil } = await supabase
-          .from('hasil')
-          .insert({
-            user_id: s.id,
-            paket_id: paketId,
-            waktu_sisa: s.sisa_waktu || 0,
-            detail_jawaban: jawaban,
-            skor_akhir: skorAkhir,
-            status_koreksi: statusKoreksi,
-            cheat_count: 0
-          });
-        if (errInsertHasil) throw errInsertHasil;
-      }
+        .insert({
+          user_id: s.id,
+          paket_id: paketId,
+          waktu_sisa: freshSisaWaktu,
+          detail_jawaban: jawaban,
+          skor_akhir: skorAkhir,
+          status_koreksi: statusKoreksi,
+          cheat_count: 0
+        });
+      if (errInsertHasil) throw errInsertHasil;
 
       // 4. Ubah status siswa menjadi Selesai & logout
       const { error: errUser } = await supabase

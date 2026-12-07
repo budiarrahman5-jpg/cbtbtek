@@ -1114,6 +1114,7 @@ export default function UjianPage() {
         soalArr = soalArr.sort(() => Math.random() - 0.5);
       }
       setSoalList(soalArr);
+      soalListRef.current = soalArr;
 
       // Purge jawaban dari ID soal yang bukan milik paket ujian ini
       const paketSoalIdSet = new Set(soalArr.map((s: any) => s.id));
@@ -1331,17 +1332,29 @@ export default function UjianPage() {
   }, [user, paket, isReviewOpen, hasilSelesai?.isOpen]);
 
   const jawabanRef = useRef<Record<string, any>>(jawaban);
+  const soalListRef = useRef<any[]>(soalList);
   const sisaWaktuRef = useRef<number>(sisaWaktu);
+  const cheatCountRef = useRef<number>(cheatCount);
   const hasPendingSyncRef = useRef<boolean>(false);
   const isExamFinishedRef = useRef<boolean>(false);
+  const isSubmittingRef = useRef<boolean>(false);
+  const [shouldAutoSubmit, setShouldAutoSubmit] = useState<boolean>(false);
 
   useEffect(() => {
     jawabanRef.current = jawaban;
   }, [jawaban]);
 
   useEffect(() => {
+    soalListRef.current = soalList;
+  }, [soalList]);
+
+  useEffect(() => {
     sisaWaktuRef.current = sisaWaktu;
   }, [sisaWaktu]);
+
+  useEffect(() => {
+    cheatCountRef.current = cheatCount;
+  }, [cheatCount]);
 
   const syncJawabanKeServer = async (latestJawaban: Record<string, any>) => {
     if (!user || !paket || isExamFinishedRef.current || isReviewOpen || Object.keys(latestJawaban).length === 0) return;
@@ -1568,10 +1581,16 @@ export default function UjianPage() {
   };
 
   useEffect(() => {
-    if (!paket || !user) return;
+    // Hentikan timer jika data belum siap, sedang mode review, atau ujian sudah selesai
+    if (!paket || !user || isReviewOpen || hasilSelesai?.isOpen || isExamFinishedRef.current) return;
     const timerKey = `cbt_timer_${user.id}_${paket.id}`;
     
     const interval = setInterval(() => {
+      // Hentikan interval segera bila ujian sudah selesai atau sedang diproses submit
+      if (isExamFinishedRef.current || isSubmittingRef.current) {
+        clearInterval(interval);
+        return;
+      }
       // Jeda hitungan waktu jika ujian sedang diblokir
       if (isBlocked) return;
 
@@ -1579,7 +1598,7 @@ export default function UjianPage() {
         if (prev <= 1) {
           clearInterval(interval);
           localStorage.removeItem(timerKey);
-          handleSelesai(true);
+          setShouldAutoSubmit(true);
           return 0;
         }
         const nextVal = prev - 1;
@@ -1589,7 +1608,15 @@ export default function UjianPage() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [paket, user, isBlocked]);
+  }, [paket, user, isBlocked, isReviewOpen, hasilSelesai?.isOpen]);
+
+  // Trigger auto-submit di luar state updater agar selalu membaca soalList & jawaban terbaru (bebas stale closure)
+  useEffect(() => {
+    if (!shouldAutoSubmit) return;
+    setShouldAutoSubmit(false);
+    if (isExamFinishedRef.current || isSubmittingRef.current || isReviewOpen || hasilSelesai?.isOpen) return;
+    handleSelesai(true);
+  }, [shouldAutoSubmit]);
 
   const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600);
@@ -1648,6 +1675,36 @@ export default function UjianPage() {
   };
 
   const handleSelesai = async (isAutoSubmit = false) => {
+    // Pengaman Anti-Submit Ganda: cegah submit ulang setelah ujian selesai atau sedang berlangsung
+    if (isExamFinishedRef.current || isSubmittingRef.current || isReviewOpen || hasilSelesai?.isOpen) {
+      return;
+    }
+
+    if (!user || !paket) return;
+
+    // Selalu gunakan data terbaru dari Ref agar tidak pernah kosong (anti stale closure saat auto-submit)
+    const activeSoalList = soalListRef.current.length > 0 ? soalListRef.current : soalList;
+    if (activeSoalList.length === 0) {
+      if (!isAutoSubmit) {
+        alert('Daftar soal belum termuat sempurna. Silakan tunggu sebentar sebelum menyelesaikan ujian.');
+      }
+      return;
+    }
+
+    let savedLocalJwb: Record<string, any> = {};
+    try {
+      const rawLocal = localStorage.getItem(`cbt_jawaban_${user.id}_${paket.id}`);
+      if (rawLocal) savedLocalJwb = JSON.parse(rawLocal) || {};
+    } catch (e) {}
+
+    const activeJawaban: Record<string, any> = {
+      ...savedLocalJwb,
+      ...jawaban,
+      ...jawabanRef.current,
+    };
+    const activeSisaWaktu = isAutoSubmit ? 0 : Math.max(0, sisaWaktuRef.current);
+    const activeCheatCount = cheatCountRef.current;
+
     if (!isAutoSubmit) {
       const status = checkJawabanLengkap();
       if (!status.isLengkap) {
@@ -1664,17 +1721,18 @@ export default function UjianPage() {
       }
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     
     // --- Kalkulasi Skor ---
     let totalSkorBenar = 0;
     let totalSkorMaks = 0;
 
-    soalList.forEach(soal => {
+    activeSoalList.forEach(soal => {
       const bobot = getSoalBobot(soal);
       totalSkorMaks += bobot;
       
-      const jwbSiswa = jawaban[soal.id];
+      const jwbSiswa = activeJawaban[soal.id];
       if (!jwbSiswa) return;
       
       if (soal.tipe === 'Benar/Salah') {
@@ -1713,7 +1771,7 @@ export default function UjianPage() {
         } catch(e) {}
       }
       else if (soal.tipe === 'Isian') {
-         if (soal.kunci && jwbSiswa.toLowerCase().trim() === soal.kunci.toLowerCase().trim()) {
+         if (soal.kunci && String(jwbSiswa).toLowerCase().trim() === soal.kunci.toLowerCase().trim()) {
             totalSkorBenar += bobot;
          }
       }
@@ -1722,43 +1780,66 @@ export default function UjianPage() {
     // Skala 100 (mendukung desimal misal 97,5)
     const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
     const durasiAwal = (paket.durasi_menit || 60) * 60;
-    const waktuDigunakan = Math.max(0, durasiAwal - sisaWaktu);
+    const waktuDigunakan = Math.max(0, durasiAwal - activeSisaWaktu);
     const mPakai = Math.floor(waktuDigunakan / 60);
     const sPakai = waktuDigunakan % 60;
     const formatWaktuPakai = `${mPakai} menit ${sPakai} detik`;
 
     // Cek apakah paket ini mengandung soal yang butuh koreksi manual (Essay atau Isian tanpa kunci otomatis)
-    const butuhKoreksiManual = soalList.some((s: any) => s.tipe === 'Essay' || (s.tipe === 'Isian' && !s.kunci));
+    const butuhKoreksiManual = activeSoalList.some((s: any) => s.tipe === 'Essay' || (s.tipe === 'Isian' && !s.kunci));
     const statusKoreksiAwal = butuhKoreksiManual ? 'Menunggu Koreksi' : 'Selesai';
 
     try {
       // Cek apakah sudah ada data hasil sebelumnya untuk user & paket ini
       const { data: cekHasil } = await supabase
         .from('hasil')
-        .select('id')
+        .select('id, skor_akhir, detail_jawaban')
         .eq('user_id', user.id)
         .eq('paket_id', paket.id)
         .maybeSingle();
 
+      // PENGAMAN ANTI-TIMPA NILAI: Jika di database sudah ada hasil ujian valid milik siswa ini,
+      // jangan pernah timpa dengan jawaban kosong atau nilai 0!
+      const existingDetailCount =
+        cekHasil?.detail_jawaban && typeof cekHasil.detail_jawaban === 'object'
+          ? Object.keys(cekHasil.detail_jawaban).length
+          : 0;
+      const incomingDetailCount = Object.keys(activeJawaban).length;
+
+      if (
+        cekHasil &&
+        (existingDetailCount > 0 || (cekHasil.skor_akhir ?? 0) > 0) &&
+        (incomingDetailCount === 0 || (isAutoSubmit && skorAkhir === 0))
+      ) {
+        isExamFinishedRef.current = true;
+        hasPendingSyncRef.current = false;
+        setHasilSelesai({
+          isOpen: true,
+          skorAkhir: cekHasil.skor_akhir ?? 0,
+          waktuPakai: formatWaktuPakai
+        });
+        return;
+      }
+
       let errHasil = null;
       if (cekHasil) {
         const { error } = await supabase.from('hasil').update({
-          waktu_sisa: sisaWaktu,
-          detail_jawaban: jawaban,
+          waktu_sisa: activeSisaWaktu,
+          detail_jawaban: activeJawaban,
           status_koreksi: statusKoreksiAwal,
           skor_akhir: skorAkhir,
-          cheat_count: cheatCount
+          cheat_count: activeCheatCount
         }).eq('id', cekHasil.id);
         errHasil = error;
       } else {
         const { error } = await supabase.from('hasil').insert({
           user_id: user.id,
           paket_id: paket.id,
-          waktu_sisa: sisaWaktu,
-          detail_jawaban: jawaban,
+          waktu_sisa: activeSisaWaktu,
+          detail_jawaban: activeJawaban,
           status_koreksi: statusKoreksiAwal,
           skor_akhir: skorAkhir,
-          cheat_count: cheatCount
+          cheat_count: activeCheatCount
         });
         errHasil = error;
       }
@@ -1808,6 +1889,7 @@ export default function UjianPage() {
       console.error(err);
       alert('Terjadi kesalahan saat menyimpan ujian: ' + (err?.message || 'Pastikan koneksi internet stabil.'));
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
