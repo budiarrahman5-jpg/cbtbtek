@@ -13,7 +13,8 @@ import {
   getSoalBobot,
   updateSoalSkorMassal,
 } from '@/lib/soal-helper';
-import { List, Edit, Trash2, Plus, Copy, Eye, X, XCircle, CheckCircle2, Archive, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { List, Edit, Trash2, Plus, Copy, Eye, X, XCircle, CheckCircle2, Archive, ZoomIn, ZoomOut, RotateCcw, Download } from 'lucide-react';
+import ExportSoalPdfModal from '@/components/ExportSoalPdfModal';
 
 export default function KelolaSoalPage() {
   const [soal, setSoal] = useState<any[]>([]);
@@ -27,6 +28,19 @@ export default function KelolaSoalPage() {
   const [selectedSoal, setSelectedSoal] = useState<string[]>([]);
   const [targetPaketId, setTargetPaketId] = useState('');
   const [previewSoal, setPreviewSoal] = useState<any>(null);
+
+  // State Download PDF Soal
+  const [pdfModal, setPdfModal] = useState<{
+    isOpen: boolean;
+    namaPaket: string;
+    deskripsiPaket?: string;
+    durasiMenit?: number;
+    soalList: any[];
+  }>({
+    isOpen: false,
+    namaPaket: 'Naskah Soal',
+    soalList: [],
+  });
 
   // Zoom Gambar Modal
   const [zoomImageSrc, setZoomImageSrc] = useState<string | null>(null);
@@ -244,6 +258,33 @@ export default function KelolaSoalPage() {
           >
             <Plus size={16} /> Tambahkan
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const targetList =
+                selectedSoal.length > 0
+                  ? displayedSoal.filter((s) => selectedSoal.includes(s.id))
+                  : displayedSoal;
+              if (targetList.length === 0) {
+                alert('Tidak ada soal yang ditampilkan untuk diunduh ke PDF.');
+                return;
+              }
+              const activePaketObj =
+                selectedPaket !== 'ALL' ? paketList.find((p) => p.id === selectedPaket) : null;
+              setPdfModal({
+                isOpen: true,
+                namaPaket: activePaketObj?.nama_paket || 'Kumpulan Soal CBT',
+                deskripsiPaket: activePaketObj?.deskripsi || '',
+                durasiMenit: activePaketObj?.durasi_menit,
+                soalList: targetList,
+              });
+            }}
+            className="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded font-bold flex items-center gap-1.5 transition shadow-xs"
+            title={selectedSoal.length > 0 ? `Download PDF (${selectedSoal.length} soal terpilih)` : 'Download PDF seluruh soal yang tampil'}
+          >
+            <Download size={16} /> PDF{selectedSoal.length > 0 ? ` (${selectedSoal.length})` : ''}
+          </button>
         </div>
       </div>
 
@@ -374,12 +415,33 @@ export default function KelolaSoalPage() {
               <h2 className="text-xl font-extrabold text-slate-800 flex items-center gap-2">
                 <Eye className="text-indigo-600" /> Pratinjau Soal
               </h2>
-              <button 
-                onClick={() => setPreviewSoal(null)}
-                className="p-2 bg-slate-100 hover:bg-red-100 text-slate-500 hover:text-red-600 rounded-full transition-colors"
-              >
-                <X size={24} />
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const activePaketObj =
+                      selectedPaket !== 'ALL' ? paketList.find((p) => p.id === selectedPaket) : null;
+                    setPdfModal({
+                      isOpen: true,
+                      namaPaket: activePaketObj?.nama_paket || 'Pratinjau Butir Soal',
+                      deskripsiPaket: activePaketObj?.deskripsi || '',
+                      durasiMenit: activePaketObj?.durasi_menit,
+                      soalList: [previewSoal],
+                    });
+                  }}
+                  className="bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+                  title="Download PDF Soal Ini"
+                >
+                  <Download size={15} />
+                  <span>Download PDF</span>
+                </button>
+                <button 
+                  onClick={() => setPreviewSoal(null)}
+                  className="p-2 bg-slate-100 hover:bg-red-100 text-slate-500 hover:text-red-600 rounded-full transition-colors"
+                >
+                  <X size={24} />
+                </button>
+              </div>
             </div>
             <div 
               onClick={(e) => {
@@ -629,6 +691,16 @@ export default function KelolaSoalPage() {
           </div>
         </div>
       )}
+
+      {/* MODAL DOWNLOAD PDF SOAL */}
+      <ExportSoalPdfModal
+        isOpen={pdfModal.isOpen}
+        onClose={() => setPdfModal((prev) => ({ ...prev, isOpen: false }))}
+        namaPaket={pdfModal.namaPaket}
+        deskripsiPaket={pdfModal.deskripsiPaket}
+        durasiMenit={pdfModal.durasiMenit}
+        soalList={pdfModal.soalList}
+      />
     </div>
   );
 }

@@ -4,7 +4,8 @@ import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
 import { normalizeSoalList, normalizeBenarSalahKey, formatBobot, formatSoalHtml, getSoalBobot } from '@/lib/soal-helper';
-import { Archive, Edit, Trash2, Eye, X, XCircle, CheckCircle2, Package } from 'lucide-react';
+import { Archive, Edit, Trash2, Eye, X, XCircle, CheckCircle2, Package, Download } from 'lucide-react';
+import ExportSoalPdfModal from '@/components/ExportSoalPdfModal';
 
 export default function BankSoalPage() {
   const [paket, setPaket] = useState<any[]>([]);
@@ -14,6 +15,47 @@ export default function BankSoalPage() {
   const [previewPaket, setPreviewPaket] = useState<any>(null);
   const [previewSoal, setPreviewSoal] = useState<any[]>([]);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+
+  // Download PDF states
+  const [pdfModal, setPdfModal] = useState<{
+    isOpen: boolean;
+    paket: any | null;
+    soalList: any[];
+    isLoading: boolean;
+  }>({
+    isOpen: false,
+    paket: null,
+    soalList: [],
+    isLoading: false,
+  });
+
+  const openPdfExportForPaket = async (p: any, preloadedSoal?: any[]) => {
+    if (Array.isArray(preloadedSoal)) {
+      setPdfModal({
+        isOpen: true,
+        paket: p,
+        soalList: preloadedSoal,
+        isLoading: false,
+      });
+      return;
+    }
+
+    setPdfModal({ isOpen: true, paket: p, soalList: [], isLoading: true });
+    try {
+      const { data } = await supabase
+        .from('paket_soal')
+        .select('soal(*)')
+        .eq('paket_id', p.id);
+
+      const loaded = data
+        ? normalizeSoalList(data.map((d: any) => d.soal).filter(Boolean))
+        : [];
+      setPdfModal((prev) => ({ ...prev, soalList: loaded, isLoading: false }));
+    } catch (err) {
+      console.error('Gagal mengambil soal untuk PDF:', err);
+      setPdfModal((prev) => ({ ...prev, isLoading: false }));
+    }
+  };
 
   useEffect(() => {
     fetchBankSoal();
@@ -97,6 +139,9 @@ export default function BankSoalPage() {
                       <button onClick={() => openPratinjau(p)} className="text-indigo-500 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 p-2 rounded transition-colors" title="Pratinjau Soal di Paket ini">
                         <Eye size={18} />
                       </button>
+                      <button onClick={() => openPdfExportForPaket(p)} className="text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 p-2 rounded transition-colors" title="Download PDF Naskah Soal">
+                        <Download size={18} />
+                      </button>
                       <button onClick={() => hapusPermanen(p.id)} className="text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 p-2 rounded transition-colors" title="Hapus Permanen">
                         <Trash2 size={18} />
                       </button>
@@ -123,12 +168,25 @@ export default function BankSoalPage() {
                   Total Soal: {previewSoal.length} | Token: <span className="uppercase font-bold text-indigo-600">{previewPaket.token}</span>
                 </p>
               </div>
-              <button 
-                onClick={() => { setPreviewPaket(null); setPreviewSoal([]); }}
-                className="p-2 bg-slate-100 hover:bg-red-100 text-slate-500 hover:text-red-600 rounded-full transition-colors"
-              >
-                <X size={24} />
-              </button>
+              <div className="flex items-center gap-2.5">
+                {!isPreviewLoading && previewSoal.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openPdfExportForPaket(previewPaket, previewSoal)}
+                    className="bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+                    title="Download PDF Naskah Soal (dengan / tanpa kunci jawaban)"
+                  >
+                    <Download size={15} />
+                    <span>Download PDF</span>
+                  </button>
+                )}
+                <button 
+                  onClick={() => { setPreviewPaket(null); setPreviewSoal([]); }}
+                  className="p-2 bg-slate-100 hover:bg-red-100 text-slate-500 hover:text-red-600 rounded-full transition-colors"
+                >
+                  <X size={24} />
+                </button>
+              </div>
             </div>
 
             {/* Konten Soal */}
@@ -277,6 +335,17 @@ export default function BankSoalPage() {
           </div>
         </div>
       )}
+
+      {/* MODAL DOWNLOAD PDF SOAL */}
+      <ExportSoalPdfModal
+        isOpen={pdfModal.isOpen}
+        onClose={() => setPdfModal((prev) => ({ ...prev, isOpen: false }))}
+        namaPaket={pdfModal.paket?.nama_paket || 'Naskah Soal'}
+        deskripsiPaket={pdfModal.paket?.deskripsi || ''}
+        durasiMenit={pdfModal.paket?.durasi_menit}
+        soalList={pdfModal.soalList}
+        isLoadingSoal={pdfModal.isLoading}
+      />
     </div>
   );
 }
