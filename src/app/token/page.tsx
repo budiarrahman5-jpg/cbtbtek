@@ -4,11 +4,13 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData } from '@/lib/demo-filter';
+import { fetchPaketMetaAndJenis, isPaketVisibleForKelas, type PaketMetaMap } from '@/lib/paket-meta';
 import { Info, LogOut, PackageSearch, KeySquare, PlayCircle, Edit3, UserCheck, X, AlertCircle } from 'lucide-react';
 
 export default function TokenPage() {
   const [user, setUser] = useState<any>(null);
   const [paketList, setPaketList] = useState<any[]>([]);
+  const [paketMetaMap, setPaketMetaMap] = useState<PaketMetaMap>({});
   const [selectedPaket, setSelectedPaket] = useState('');
   const [token, setToken] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -78,7 +80,7 @@ export default function TokenPage() {
     
     const parsedUser = JSON.parse(savedUser);
     setUser(parsedUser);
-    fetchPaketAktif();
+    fetchPaketAktif(parsedUser);
 
     // Jika akun tryout belum diisi nama (masih default 'Peserta Tryout XX'), buka modal otomatis
     if (parsedUser.nama?.toLowerCase().startsWith('peserta tryout')) {
@@ -136,15 +138,20 @@ export default function TokenPage() {
     }
   };
 
-  const fetchPaketAktif = async () => {
-    let { data, error } = await supabase
-      .from('paket')
-      .select('*')
-      .eq('status', 'Aktif');
-      
-    data = filterDemoData(data, 'paket');
+  const fetchPaketAktif = async (currentUserObj?: any) => {
+    const [{ data: rawData }, { metaMap }] = await Promise.all([
+      supabase.from('paket').select('*').eq('status', 'Aktif'),
+      fetchPaketMetaAndJenis(),
+    ]);
+
+    setPaketMetaMap(metaMap);
+    let data = filterDemoData(rawData, 'paket');
     if (data) {
-      setPaketList(data);
+      const kelasId = currentUserObj?.kelas_id ?? user?.kelas_id ?? null;
+      const filteredByKelas = data.filter((p: any) =>
+        isPaketVisibleForKelas(metaMap, p.id, kelasId)
+      );
+      setPaketList(filteredByKelas);
     }
   };
 
@@ -395,9 +402,14 @@ export default function TokenPage() {
                 onChange={(e) => setSelectedPaket(e.target.value)}
               >
                 <option value="">-- Silakan Pilih Paket Ujian --</option>
-                {paketList.map(paket => (
-                  <option key={paket.id} value={paket.id}>{paket.nama_paket} (Durasi: {paket.durasi_menit} Menit)</option>
-                ))}
+                {paketList.map(paket => {
+                  const jenis = paketMetaMap[paket.id]?.jenis_ujian;
+                  return (
+                    <option key={paket.id} value={paket.id}>
+                      {jenis ? `[${jenis}] ` : ''}{paket.nama_paket} (Durasi: {paket.durasi_menit} Menit)
+                    </option>
+                  );
+                })}
               </select>
               <div className="absolute inset-y-0 right-0 flex items-center px-4 pointer-events-none">
                 <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>

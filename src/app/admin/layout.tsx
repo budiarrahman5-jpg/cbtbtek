@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { 
   LayoutDashboard, Users, Package, Archive, 
-  FileText, PlusCircle, Trophy, PieChart, TrendingUp,
+  FileText, PlusCircle, Trophy, PieChart, TrendingUp, PowerOff,
   Settings, Server, Menu, X, LogOut, ChevronRight, MonitorPlay, Bell
 } from 'lucide-react';
 import clsx from 'clsx';
@@ -22,7 +22,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [waliKelasNames, setWaliKelasNames] = useState<string[]>([]);
   const [isCheckingAccess, setIsCheckingAccess] = useState(true);
 
-  const WALI_ALLOWED_PATHS = ['/admin', '/admin/pantau', '/admin/hasil', '/admin/analisis', '/admin/statistik'];
+  const WALI_ALLOWED_PATHS = [
+    '/admin',
+    '/admin/pantau',
+    '/admin/reset-sesi',
+    '/admin/siswa',
+    '/admin/hasil',
+    '/admin/analisis',
+    '/admin/statistik',
+  ];
 
   const updateFavicon = (url: string) => {
     if (typeof document === 'undefined') return;
@@ -247,13 +255,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const allNavItems = [
     { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
     { name: 'Pantau Ujian', path: '/admin/pantau', icon: MonitorPlay },
+    { name: 'Reset Sesi', path: '/admin/reset-sesi', icon: PowerOff },
     { name: 'Kelola Siswa & Kelas', path: '/admin/siswa', icon: Users },
     { name: 'Kelola Paket', path: '/admin/paket', icon: Package },
     { name: 'Bank Soal', path: '/admin/bank-soal', icon: Archive },
     { name: 'Kelola Soal', path: '/admin/soal', icon: FileText },
     { name: 'Tambah Soal', path: '/admin/tambah-soal', icon: PlusCircle },
     { name: 'Hasil Ujian', path: '/admin/hasil', icon: Trophy },
-    { name: 'Analisis Soal', path: '/admin/analisis', icon: PieChart },
+    { name: 'Analisis Butir Soal', path: '/admin/analisis', icon: PieChart },
     { name: 'Statistik', path: '/admin/statistik', icon: TrendingUp },
     { name: 'Pengaturan', path: '/admin/pengaturan', icon: Settings },
   ];

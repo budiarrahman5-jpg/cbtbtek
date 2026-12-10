@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
-import { filterDemoData } from '@/lib/demo-filter';
+import { filterDemoData, getWaliKelasInfo } from '@/lib/demo-filter';
 import { UserPlus, Search, Edit, Trash2, Plus, Users, BookOpen, Sparkles, Camera, Upload, Check, AlertCircle, RefreshCw, X, KeyRound, ArrowRight, CheckCircle2, Printer, CreditCard, Eye, EyeOff, SlidersHorizontal, Image as ImageIcon, Zap } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -45,6 +45,7 @@ export default function KelolaSiswaPage() {
   const [bulkPasswordEdit, setBulkPasswordEdit] = useState('123456');
 
   const [isDemo, setIsDemo] = useState(false);
+  const [isWaliScope, setIsWaliScope] = useState(false);
 
   // State Foto Siswa (Opsional)
   const [fotoSiswaMap, setFotoSiswaMap] = useState<Record<string, string>>({});
@@ -163,18 +164,35 @@ export default function KelolaSiswaPage() {
 
   const fetchData = async () => {
     setIsLoading(true);
+    const { isWaliKelas, allowedKelasIds } = getWaliKelasInfo();
+    setIsWaliScope(isWaliKelas);
     
     // Fetch Kelas
-    let { data: dataKelas } = await supabase.from('kelas').select('*').order('nama_kelas');
+    let kelasQuery = supabase.from('kelas').select('*').order('nama_kelas');
+    if (isWaliKelas && allowedKelasIds.length > 0) {
+      kelasQuery = kelasQuery.in('id', allowedKelasIds);
+    }
+    let { data: dataKelas } = await kelasQuery;
     dataKelas = filterDemoData(dataKelas, 'kelas');
-    if (dataKelas) setKelas(dataKelas);
+    if (dataKelas) {
+      setKelas(dataKelas);
+      if (isWaliKelas && dataKelas.length === 1) {
+        setSKelasId(dataKelas[0].id);
+        setAiKelasId(dataKelas[0].id);
+      }
+    }
     
     // Fetch Siswa
-    let { data: dataSiswa } = await supabase
+    let siswaQuery = supabase
       .from('users')
       .select('*, kelas(nama_kelas)')
       .eq('role', 'siswa')
       .order('nama');
+
+    if (isWaliKelas && allowedKelasIds.length > 0) {
+      siswaQuery = siswaQuery.in('kelas_id', allowedKelasIds);
+    }
+    let { data: dataSiswa } = await siswaQuery;
       
     dataSiswa = filterDemoData(dataSiswa, 'siswa');
     if (dataSiswa) setSiswa(dataSiswa);
@@ -212,6 +230,7 @@ export default function KelolaSiswaPage() {
 
   const simpanKelas = async () => {
     if (isDemo) { alert('Fitur dinonaktifkan untuk Akun Demo.'); return; }
+    if (isWaliScope) { alert('Akun Wali Kelas tidak dapat menambah kelas baru.'); return; }
     if (!namaKelas) {
       alert('Nama kelas tidak boleh kosong');
       return;
@@ -227,6 +246,7 @@ export default function KelolaSiswaPage() {
 
   const hapusKelas = async (id: string) => {
     if (isDemo) { alert('Fitur dinonaktifkan untuk Akun Demo.'); return; }
+    if (isWaliScope) { alert('Akun Wali Kelas tidak dapat menghapus kelas.'); return; }
     if (!confirm('Hapus kelas ini? Siswa yang terhubung akan kehilangan data kelas.')) return;
     await supabase.from('kelas').delete().eq('id', id);
     fetchData();
@@ -234,8 +254,13 @@ export default function KelolaSiswaPage() {
 
   const simpanSiswaSingle = async () => {
     if (isDemo) { alert('Fitur dinonaktifkan untuk Akun Demo.'); return; }
+    const { isWaliKelas, allowedKelasIds } = getWaliKelasInfo();
     if (!sUsername || !sPassword || !sNama || !sKelasId) {
       alert('Lengkapi semua data siswa!');
+      return;
+    }
+    if (isWaliKelas && !allowedKelasIds.includes(sKelasId)) {
+      alert('Anda hanya diizinkan menambahkan siswa ke kelas binaan Anda sendiri!');
       return;
     }
 
@@ -324,8 +349,12 @@ export default function KelolaSiswaPage() {
       // Cari ID kelas berdasarkan nama (case insensitive)
       let idKelas = kelas.find(k => k.nama_kelas.toLowerCase() === namaKls.trim().toLowerCase())?.id;
       
-      // Jika kelas belum ada, buat kelas baru
+      // Jika kelas belum ada, Wali Kelas tidak boleh membuat kelas di luar binaannya
       if (!idKelas) {
+        if (isWaliScope) {
+          alert(`Kelas "${namaKls.trim()}" bukan kelas binaan Anda! Pastikan kolom kelas sesuai dengan kelas Anda (${kelas.map(k => k.nama_kelas).join(', ')}).`);
+          return;
+        }
         const { data: newKelas, error: errKls } = await supabase.from('kelas').insert({ nama_kelas: namaKls.trim().toUpperCase() }).select().single();
         if (!errKls && newKelas) {
            idKelas = newKelas.id;
@@ -784,48 +813,56 @@ export default function KelolaSiswaPage() {
         <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 p-6 flex flex-col">
           <h3 className="font-extrabold text-lg mb-6 text-slate-800 flex items-center gap-3 border-b border-slate-100 pb-4">
              <div className="p-2 bg-indigo-50 rounded-lg text-indigo-600"><BookOpen size={20}/></div> 
-             Manajemen Kelas
+             {isWaliScope ? 'Kelas Binaan Anda' : 'Manajemen Kelas'}
           </h3>
           
-          <div className="flex flex-col gap-2 mb-6">
-            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tambah Kelas Baru</label>
-            <div className="flex flex-col gap-3">
-              <input 
-                type="text" 
-                value={namaKelas}
-                onChange={(e) => setNamaKelas(e.target.value)}
-                className="w-full border-2 border-slate-200 p-2.5 rounded-lg focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none uppercase font-bold text-slate-700 transition-all placeholder:font-medium placeholder:normal-case placeholder:text-slate-400" 
-                placeholder="Misal: XII IPA 1" 
-              />
-              <button 
-                onClick={simpanKelas} 
-                className="w-full bg-indigo-600 text-white px-4 py-2.5 rounded-lg hover:bg-indigo-700 font-bold shadow-md shadow-indigo-600/30 transition-all active:scale-95 flex justify-center items-center gap-2"
-              >
-                <Plus size={18} /> SIMPAN KELAS
-              </button>
+          {!isWaliScope ? (
+            <div className="flex flex-col gap-2 mb-6">
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tambah Kelas Baru</label>
+              <div className="flex flex-col gap-3">
+                <input 
+                  type="text" 
+                  value={namaKelas}
+                  onChange={(e) => setNamaKelas(e.target.value)}
+                  className="w-full border-2 border-slate-200 p-2.5 rounded-lg focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none uppercase font-bold text-slate-700 transition-all placeholder:font-medium placeholder:normal-case placeholder:text-slate-400" 
+                  placeholder="Misal: XII IPA 1" 
+                />
+                <button 
+                  onClick={simpanKelas} 
+                  className="w-full bg-indigo-600 text-white px-4 py-2.5 rounded-lg hover:bg-indigo-700 font-bold shadow-md shadow-indigo-600/30 transition-all active:scale-95 flex justify-center items-center gap-2"
+                >
+                  <Plus size={18} /> SIMPAN KELAS
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="mb-4 p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 font-medium leading-relaxed">
+              Anda login sebagai <strong>Akun Wali Kelas</strong>. Anda dapat menambah, mengubah, dan mengelola data murid khusus untuk kelas binaan di bawah ini.
+            </div>
+          )}
           
           <div className="flex-1 overflow-y-auto max-h-64 rounded-xl border border-slate-200 custom-scrollbar">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 sticky top-0 shadow-sm">
                 <tr>
                   <th className="p-4 font-bold text-slate-600 border-b border-slate-200">Nama Kelas</th>
-                  <th className="p-4 font-bold text-slate-600 border-b border-slate-200 w-16 text-center">Aksi</th>
+                  {!isWaliScope && <th className="p-4 font-bold text-slate-600 border-b border-slate-200 w-16 text-center">Aksi</th>}
                 </tr>
               </thead>
               <tbody>
                 {kelas.map(k => (
                   <tr key={k.id} className="border-b border-slate-100 hover:bg-indigo-50/50 transition-colors">
                     <td className="p-4 font-black text-slate-700">{k.nama_kelas}</td>
-                    <td className="p-4 text-center">
-                       <button onClick={() => hapusKelas(k.id)} className="text-red-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-all" title="Hapus Kelas">
-                         <Trash2 size={18}/>
-                       </button>
-                    </td>
+                    {!isWaliScope && (
+                      <td className="p-4 text-center">
+                         <button onClick={() => hapusKelas(k.id)} className="text-red-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-all" title="Hapus Kelas">
+                           <Trash2 size={18}/>
+                         </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
-                {kelas.length === 0 && <tr><td colSpan={2} className="p-6 text-center text-slate-400 font-medium">Belum ada data kelas</td></tr>}
+                {kelas.length === 0 && <tr><td colSpan={isWaliScope ? 1 : 2} className="p-6 text-center text-slate-400 font-medium">Belum ada data kelas</td></tr>}
               </tbody>
             </table>
           </div>
@@ -877,14 +914,16 @@ export default function KelolaSiswaPage() {
                 <Sparkles size={14} className="text-amber-300" />
                 Scan Absensi (Gemini AI)
               </button>
-              <button
-                type="button"
-                onClick={() => setModalTryout(prev => ({ ...prev, isOpen: true }))}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold transition-all border bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100 flex items-center gap-1.5 shadow-sm active:scale-95"
-              >
-                <Zap size={14} className="text-amber-600" />
-                Akun Tryout
-              </button>
+              {!isWaliScope && (
+                <button
+                  type="button"
+                  onClick={() => setModalTryout(prev => ({ ...prev, isOpen: true }))}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold transition-all border bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100 flex items-center gap-1.5 shadow-sm active:scale-95"
+                >
+                  <Zap size={14} className="text-amber-600" />
+                  Akun Tryout
+                </button>
+              )}
             </div>
           </div>
 
@@ -1354,13 +1393,15 @@ export default function KelolaSiswaPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
-            <button
-              onClick={() => setModalTryout(prev => ({ ...prev, isOpen: true }))}
-              className="bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-black px-4 py-2.5 rounded-xl shadow-md shadow-orange-500/20 text-xs flex items-center justify-center gap-2 transition-all active:scale-95"
-            >
-              <Zap size={16} />
-              <span>⚡ Generate Akun Tryout</span>
-            </button>
+            {!isWaliScope && (
+              <button
+                onClick={() => setModalTryout(prev => ({ ...prev, isOpen: true }))}
+                className="bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-black px-4 py-2.5 rounded-xl shadow-md shadow-orange-500/20 text-xs flex items-center justify-center gap-2 transition-all active:scale-95"
+              >
+                <Zap size={16} />
+                <span>⚡ Generate Akun Tryout</span>
+              </button>
+            )}
 
             <button
               onClick={() => {

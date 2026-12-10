@@ -450,7 +450,7 @@ export default function PengaturanPage() {
               <UserPlus size={18} className="text-indigo-600" /> Pembuatan Akun Wali Kelas / Guru Kelas
             </h3>
             <p className="text-xs text-slate-600 mt-0.5">
-              Akun ini hanya dapat melihat murid di kelasnya saja pada menu <strong>Dashboard</strong>, <strong>Pantau Ujian</strong>, <strong>Hasil Ujian (Nilai)</strong>, <strong>Analisis Soal</strong>, dan <strong>Statistik</strong>.
+              Akun ini hanya dapat melihat &amp; mengelola murid di kelasnya saja pada menu <strong>Dashboard</strong>, <strong>Pantau Ujian</strong>, <strong>Reset Sesi</strong>, <strong>Kelola Siswa</strong>, <strong>Hasil Ujian</strong>, <strong>Analisis Butir Soal</strong>, dan <strong>Statistik</strong>.
             </p>
           </div>
           <span className="self-start sm:self-auto bg-indigo-100 text-indigo-800 text-[11px] font-bold px-3 py-1 rounded-full border border-indigo-200">
