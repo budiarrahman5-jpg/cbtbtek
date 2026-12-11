@@ -13,7 +13,7 @@ import {
 } from '@/lib/soal-helper';
 import { PieChart, Search, Printer, FileSpreadsheet, Check, X, Download, ArrowUpDown, Users, CheckCircle2, Clock } from 'lucide-react';
 import clsx from 'clsx';
-import { downloadStyledXlsx } from '@/lib/styled-xlsx';
+import { downloadStyledXlsx, colIndexToLetter, type ConditionalFormatRule } from '@/lib/styled-xlsx';
 
 export default function AnalisisSoalPage() {
   const [paketList, setPaketList] = useState<any[]>([]);
@@ -422,6 +422,7 @@ export default function AnalisisSoalPage() {
       v: any,
       opts: {
         t?: 's' | 'n';
+        f?: string;
         bold?: boolean;
         italic?: boolean;
         sz?: number;
@@ -451,6 +452,9 @@ export default function AnalisisSoalPage() {
           },
         },
       };
+      if (opts.f) {
+        cell.f = opts.f;
+      }
       if (opts.bg) {
         cell.s.fill = { patternType: 'solid', fgColor: { rgb: opts.bg } };
       }
@@ -466,8 +470,28 @@ export default function AnalisisSoalPage() {
     const aoa: any[][] = [];
     const merges: any[] = [];
     const rowHeights: any[] = [];
+    const conditionalFormats: ConditionalFormatRule[] = [];
 
-    // Baris 0: Judul Utama
+    // Referensi huruf kolom Excel
+    const firstQCol = colIndexToLetter(3);
+    const lastQCol = colIndexToLetter(3 + Math.max(0, qCount - 1));
+    const jmlColIdx = 3 + qCount;
+    const nilaiColIdx = 4 + qCount;
+    const tuntasColIdx = 5 + qCount;
+    const tidakColIdx = 6 + qCount;
+
+    const jmlCol = colIndexToLetter(jmlColIdx);
+    const nilaiCol = colIndexToLetter(nilaiColIdx);
+    const tuntasCol = colIndexToLetter(tuntasColIdx);
+    const tidakCol = colIndexToLetter(tidakColIdx);
+
+    // Sel KKM editable diletakkan pada Baris 2 (index 1) kolom Tuntas agar bisa diubah langsung di Excel
+    const kkmCellRef = `$${tuntasCol}$2`;
+    // Baris Bobot Maksimal diletakkan pada Baris 5 (index 4), Total Bobot pada kolom Jml baris 5
+    const bobotExcelRow = 5;
+    const totalBobotRef = `$${jmlCol}$${bobotExcelRow}`;
+
+    // Baris 0 (Excel 1): Judul Utama
     const titleRow = Array.from({ length: totalCols }, (_, idx) =>
       makeCell(idx === 0 ? 'LAPORAN ANALISIS BUTIR SOAL (MATRIKS)' : '', {
         bold: true,
@@ -480,20 +504,52 @@ export default function AnalisisSoalPage() {
     merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
     rowHeights.push({ hpt: 18 });
 
-    // Baris 1: Subjudul Informasi Paket & Kelas
-    const subInfo = `Paket: ${namaPaketLabel}  |  Kelas: ${namaKelasLabel}  |  KKM: ${kkm}  |  Peserta: ${stats?.countPeserta || 0}/${stats?.totalSiswa || processedData.length} Siswa  |  Total Soal: ${qCount}`;
-    const subRow = Array.from({ length: totalCols }, (_, idx) =>
-      makeCell(idx === 0 ? subInfo : '', {
-        sz: 8.5,
-        color: '475569',
-        align: 'center',
-      })
-    );
+    // Baris 1 (Excel 2): Subjudul Informasi Paket & Sel KKM (Editable)
+    const subInfo = `Paket: ${namaPaketLabel}  |  Kelas: ${namaKelasLabel}  |  Peserta: ${stats?.countPeserta || 0}/${stats?.totalSiswa || processedData.length} Siswa  |  Total Soal: ${qCount}`;
+    const subRow: any[] = Array.from({ length: totalCols }, (_, idx) => {
+      if (idx === 0) {
+        return makeCell(subInfo, {
+          sz: 8.5,
+          color: '475569',
+          align: 'left',
+        });
+      }
+      if (idx === nilaiColIdx) {
+        return makeCell('KKM:', {
+          bold: true,
+          sz: 8.5,
+          color: '312E81',
+          bg: 'EEF2FF',
+          align: 'right',
+          border: thinBorder,
+        });
+      }
+      if (idx === tuntasColIdx) {
+        return makeCell(kkm, {
+          t: 'n',
+          bold: true,
+          sz: 9,
+          color: '92400E',
+          bg: 'FEF3C7',
+          align: 'center',
+          border: thinBorder,
+        });
+      }
+      if (idx === tidakColIdx) {
+        return makeCell('(Edit)', {
+          italic: true,
+          sz: 7.5,
+          color: '64748B',
+          align: 'left',
+        });
+      }
+      return makeCell('', { sz: 8.5, color: '475569', align: 'left' });
+    });
     aoa.push(subRow);
-    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
-    rowHeights.push({ hpt: 15 });
+    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: nilaiColIdx - 1 } });
+    rowHeights.push({ hpt: 15.5 });
 
-    // Baris 2 & 3: Header Tabel 2 Tingkat
+    // Baris 2 & 3 (Excel 3 & 4): Header Tabel 2 Tingkat
     const hdrTop: any[] = [];
     const hdrBot: any[] = [];
 
@@ -532,16 +588,89 @@ export default function AnalisisSoalPage() {
       }
     }
 
-    pushMergedVerticalHeader(3 + qCount, 'Jml', '1E1B4B');
-    pushMergedVerticalHeader(4 + qCount, 'Nilai', '1E1B4B');
-    pushMergedVerticalHeader(5 + qCount, 'Tuntas', '064E3B', 'ECFDF5');
-    pushMergedVerticalHeader(6 + qCount, 'Tidak', '881337', 'FFF1F2');
+    pushMergedVerticalHeader(jmlColIdx, 'Jml', '1E1B4B');
+    pushMergedVerticalHeader(nilaiColIdx, 'Nilai', '1E1B4B');
+    pushMergedVerticalHeader(tuntasColIdx, 'Tuntas', '064E3B', 'ECFDF5');
+    pushMergedVerticalHeader(tidakColIdx, 'Tidak', '881337', 'FFF1F2');
 
     aoa.push(hdrTop, hdrBot);
     rowHeights.push({ hpt: 14.5 }, { hpt: 14.5 });
 
-    // Baris Data Siswa
+    // Baris 4 (Excel 5): Bobot Maksimal per Soal (Editable - Acuan Rumus Nilai & Kesukaran)
+    const bobotValues = soalList.map((soal) => getSoalBobot(soal));
+    const totalBobotMaks = roundBobot(
+      bobotValues.reduce((acc, b) => acc + b, 0),
+      2
+    );
+    const bobotRow: any[] = [
+      makeCell('BOBOT MAKSIMAL SOAL', {
+        bold: true,
+        sz: 8,
+        color: '312E81',
+        bg: 'E0E7FF',
+        align: 'right',
+        border: summaryBorder,
+      }),
+      makeCell('', { bg: 'E0E7FF', border: summaryBorder }),
+      makeCell('', { bg: 'E0E7FF', border: summaryBorder }),
+    ];
+    merges.push({ s: { r: 4, c: 0 }, e: { r: 4, c: 2 } });
+
+    for (let qIdx = 0; qIdx < qCount; qIdx++) {
+      bobotRow.push(
+        makeCell(bobotValues[qIdx], {
+          t: 'n',
+          bold: true,
+          sz: 8,
+          color: '312E81',
+          bg: 'EEF2FF',
+          align: 'center',
+          border: summaryBorder,
+        })
+      );
+    }
+
+    bobotRow.push(
+      makeCell(totalBobotMaks, {
+        t: 'n',
+        f: qCount > 0 ? `SUM(${firstQCol}${bobotExcelRow}:${lastQCol}${bobotExcelRow})` : undefined,
+        bold: true,
+        sz: 8.5,
+        color: '78350F',
+        bg: 'FEF3C7',
+        align: 'center',
+        border: summaryBorder,
+      }),
+      makeCell(100, {
+        t: 'n',
+        bold: true,
+        sz: 8,
+        color: '312E81',
+        bg: 'E0E7FF',
+        align: 'center',
+        border: summaryBorder,
+      }),
+      makeCell('Acuan', {
+        italic: true,
+        sz: 7.5,
+        color: '475569',
+        bg: 'F1F5F9',
+        align: 'center',
+        border: summaryBorder,
+      }),
+      makeCell('', {
+        bg: 'F1F5F9',
+        border: summaryBorder,
+      })
+    );
+    merges.push({ s: { r: 4, c: tuntasColIdx }, e: { r: 4, c: tidakColIdx } });
+    aoa.push(bobotRow);
+    rowHeights.push({ hpt: 14 });
+
+    // Baris Data Siswa (Mulai dari Excel baris 6 / index 5)
+    const firstStudentRow = aoa.length + 1;
     processedData.forEach((s, idx) => {
+      const excelRow = firstStudentRow + idx;
       const belum = s.statusUjian === 'Belum Ujian';
       const row: any[] = [];
 
@@ -606,25 +735,77 @@ export default function AnalisisSoalPage() {
         }
       }
 
-      // Jumlah Skor
+      // Jumlah Skor (Rumus SUM otomatis)
+      const jmlFormula =
+        qCount > 0
+          ? `IF(COUNT(${firstQCol}${excelRow}:${lastQCol}${excelRow})=0,"-",ROUND(SUM(${firstQCol}${excelRow}:${lastQCol}${excelRow}),2))`
+          : undefined;
       row.push(
         belum
-          ? makeCell('-', { sz: 8.5, color: '94A3B8', bg: 'F8FAFC', align: 'center', border: thinBorder })
-          : makeCell(s.totalSkor, { t: 'n', bold: true, sz: 8.5, color: '78350F', bg: 'FEF3C7', align: 'center', border: thinBorder })
+          ? makeCell('-', {
+              t: 's',
+              f: jmlFormula,
+              bold: true,
+              sz: 8.5,
+              color: '94A3B8',
+              bg: 'F8FAFC',
+              align: 'center',
+              border: thinBorder,
+            })
+          : makeCell(s.totalSkor, {
+              t: 'n',
+              f: jmlFormula,
+              bold: true,
+              sz: 8.5,
+              color: '78350F',
+              bg: 'FEF3C7',
+              align: 'center',
+              border: thinBorder,
+            })
       );
 
-      // Nilai Akhir
+      // Nilai Akhir (Rumus = Jml / TotalBobot * 100)
+      const nilaiFormula = `IF(AND(ISNUMBER(${jmlCol}${excelRow}),${totalBobotRef}>0),ROUND(${jmlCol}${excelRow}/${totalBobotRef}*100,2),"Belum")`;
       row.push(
         belum
-          ? makeCell('Belum', { sz: 8, italic: true, color: '94A3B8', bg: 'F8FAFC', align: 'center', border: thinBorder })
-          : makeCell(s.nilaiAkhir, { t: 'n', bold: true, sz: 9, color: '1E1B4B', bg: 'E0E7FF', align: 'center', border: thinBorder })
+          ? makeCell('Belum', {
+              t: 's',
+              f: nilaiFormula,
+              sz: 8,
+              italic: true,
+              color: '94A3B8',
+              bg: 'F8FAFC',
+              align: 'center',
+              border: thinBorder,
+            })
+          : makeCell(s.nilaiAkhir, {
+              t: 'n',
+              f: nilaiFormula,
+              bold: true,
+              sz: 9,
+              color: s.isTuntas ? '065F46' : '9F1239',
+              bg: s.isTuntas ? 'DCFCE7' : 'FFE4E6',
+              align: 'center',
+              border: thinBorder,
+            })
       );
 
-      // Tuntas
+      // Tuntas (Rumus >= KKM)
+      const tuntasFormula = `IF(ISNUMBER(${nilaiCol}${excelRow}),IF(${nilaiCol}${excelRow}>=${kkmCellRef},"✓","-"),"-")`;
       row.push(
         belum
-          ? makeCell('-', { sz: 8.5, color: 'CBD5E1', bg: 'F8FAFC', align: 'center', border: thinBorder })
+          ? makeCell('-', {
+              t: 's',
+              f: tuntasFormula,
+              sz: 8.5,
+              color: 'CBD5E1',
+              bg: 'F8FAFC',
+              align: 'center',
+              border: thinBorder,
+            })
           : makeCell(s.isTuntas ? '✓' : '-', {
+              t: 's',
+              f: tuntasFormula,
               bold: s.isTuntas,
               sz: 9,
               color: s.isTuntas ? '047857' : 'CBD5E1',
@@ -634,11 +815,22 @@ export default function AnalisisSoalPage() {
             })
       );
 
-      // Tidak Tuntas
+      // Tidak Tuntas (Rumus < KKM)
+      const tidakFormula = `IF(ISNUMBER(${nilaiCol}${excelRow}),IF(${nilaiCol}${excelRow}<${kkmCellRef},"✗","-"),"-")`;
       row.push(
         belum
-          ? makeCell('-', { sz: 8.5, color: 'CBD5E1', bg: 'F8FAFC', align: 'center', border: thinBorder })
+          ? makeCell('-', {
+              t: 's',
+              f: tidakFormula,
+              sz: 8.5,
+              color: 'CBD5E1',
+              bg: 'F8FAFC',
+              align: 'center',
+              border: thinBorder,
+            })
           : makeCell(!s.isTuntas ? '✗' : '-', {
+              t: 's',
+              f: tidakFormula,
               bold: !s.isTuntas,
               sz: 9,
               color: !s.isTuntas ? 'BE123C' : 'CBD5E1',
@@ -652,14 +844,94 @@ export default function AnalisisSoalPage() {
       rowHeights.push({ hpt: 14 });
     });
 
-    // Baris Ringkasan Statistik Bawah
+    const lastStudentRow = firstStudentRow + processedData.length - 1;
+    const jmlRange = `${jmlCol}${firstStudentRow}:${jmlCol}${lastStudentRow}`;
+    const nilaiRange = `${nilaiCol}${firstStudentRow}:${nilaiCol}${lastStudentRow}`;
+    const tuntasRange = `${tuntasCol}${firstStudentRow}:${tuntasCol}${lastStudentRow}`;
+    const tidakRange = `${tidakCol}${firstStudentRow}:${tidakCol}${lastStudentRow}`;
+
+    // Conditional Formatting otomatis untuk baris siswa (warna ikut berubah saat skor/KKM diedit)
+    if (processedData.length > 0) {
+      if (qCount > 0) {
+        conditionalFormats.push(
+          {
+            sqref: `${firstQCol}${firstStudentRow}:${lastQCol}${lastStudentRow}`,
+            formula: `AND(ISNUMBER(${firstQCol}${firstStudentRow}),${firstQCol}${firstStudentRow}>0)`,
+            bg: 'EEF2FF',
+            color: '3730A3',
+            bold: true,
+          },
+          {
+            sqref: `${firstQCol}${firstStudentRow}:${lastQCol}${lastStudentRow}`,
+            formula: `AND(ISNUMBER(${firstQCol}${firstStudentRow}),${firstQCol}${firstStudentRow}=0)`,
+            bg: 'FFFFFF',
+            color: '94A3B8',
+            bold: false,
+          }
+        );
+      }
+
+      conditionalFormats.push(
+        {
+          sqref: jmlRange,
+          formula: `ISNUMBER(${jmlCol}${firstStudentRow})`,
+          bg: 'FEF3C7',
+          color: '78350F',
+          bold: true,
+        },
+        {
+          sqref: nilaiRange,
+          formula: `AND(ISNUMBER(${nilaiCol}${firstStudentRow}),${nilaiCol}${firstStudentRow}>=${kkmCellRef})`,
+          bg: 'DCFCE7',
+          color: '065F46',
+          bold: true,
+        },
+        {
+          sqref: nilaiRange,
+          formula: `AND(ISNUMBER(${nilaiCol}${firstStudentRow}),${nilaiCol}${firstStudentRow}<${kkmCellRef})`,
+          bg: 'FFE4E6',
+          color: '9F1239',
+          bold: true,
+        },
+        {
+          sqref: tuntasRange,
+          formula: `${tuntasCol}${firstStudentRow}="✓"`,
+          bg: 'ECFDF5',
+          color: '047857',
+          bold: true,
+        },
+        {
+          sqref: tuntasRange,
+          formula: `${tuntasCol}${firstStudentRow}="-"`,
+          bg: 'FFFFFF',
+          color: 'CBD5E1',
+          bold: false,
+        },
+        {
+          sqref: tidakRange,
+          formula: `${tidakCol}${firstStudentRow}="✗"`,
+          bg: 'FFF1F2',
+          color: 'BE123C',
+          bold: true,
+        },
+        {
+          sqref: tidakRange,
+          formula: `${tidakCol}${firstStudentRow}="-"`,
+          bg: 'FFFFFF',
+          color: 'CBD5E1',
+          bold: false,
+        }
+      );
+    }
+
+    // Baris Ringkasan Statistik Bawah (Menggunakan Rumus Excel Dinamis)
     if (stats) {
       const addSummaryRow = (
         label: string,
-        valJml: any,
-        valNilai: any,
-        valTuntas: any,
-        valTidak: any,
+        valJml: { v: any; f?: string },
+        valNilai: { v: any; f?: string },
+        valTuntas: { v: any; f?: string },
+        valTidak: { v: any; f?: string },
         bg = 'F1F5F9',
         textColor = '1E293B'
       ) => {
@@ -681,8 +953,9 @@ export default function AnalisisSoalPage() {
         merges.push({ s: { r: rIdx, c: 0 }, e: { r: rIdx, c: spanEnd } });
 
         r.push(
-          makeCell(valJml, {
-            t: typeof valJml === 'number' ? 'n' : 's',
+          makeCell(valJml.v, {
+            t: typeof valJml.v === 'number' ? 'n' : 's',
+            f: valJml.f,
             bold: true,
             sz: 8.5,
             color: textColor,
@@ -692,8 +965,9 @@ export default function AnalisisSoalPage() {
           })
         );
         r.push(
-          makeCell(valNilai, {
-            t: typeof valNilai === 'number' ? 'n' : 's',
+          makeCell(valNilai.v, {
+            t: typeof valNilai.v === 'number' ? 'n' : 's',
+            f: valNilai.f,
             bold: true,
             sz: 8.5,
             color: textColor,
@@ -703,22 +977,24 @@ export default function AnalisisSoalPage() {
           })
         );
         r.push(
-          makeCell(valTuntas, {
-            t: typeof valTuntas === 'number' ? 'n' : 's',
+          makeCell(valTuntas.v, {
+            t: typeof valTuntas.v === 'number' ? 'n' : 's',
+            f: valTuntas.f,
             bold: true,
             sz: 8.5,
-            color: typeof valTuntas === 'number' ? '047857' : textColor,
+            color: typeof valTuntas.v === 'number' ? '047857' : textColor,
             bg,
             align: 'center',
             border: summaryBorder,
           })
         );
         r.push(
-          makeCell(valTidak, {
-            t: typeof valTidak === 'number' ? 'n' : 's',
+          makeCell(valTidak.v, {
+            t: typeof valTidak.v === 'number' ? 'n' : 's',
+            f: valTidak.f,
             bold: true,
             sz: 8.5,
-            color: typeof valTidak === 'number' ? 'BE123C' : textColor,
+            color: typeof valTidak.v === 'number' ? 'BE123C' : textColor,
             bg,
             align: 'center',
             border: summaryBorder,
@@ -732,17 +1008,37 @@ export default function AnalisisSoalPage() {
       const hasP = stats.countPeserta > 0;
       addSummaryRow(
         `JUMLAH NILAI${hasP ? ` (${stats.countPeserta} PESERTA)` : ''}`,
-        hasP ? stats.sumJumlah : '-',
-        hasP ? stats.sumNilai : '-',
-        hasP ? stats.countTuntas : '-',
-        hasP ? stats.countTidakTuntas : '-'
+        { v: hasP ? stats.sumJumlah : '-', f: `IF(COUNT(${jmlRange})=0,"-",ROUND(SUM(${jmlRange}),2))` },
+        { v: hasP ? stats.sumNilai : '-', f: `IF(COUNT(${nilaiRange})=0,"-",ROUND(SUM(${nilaiRange}),2))` },
+        { v: hasP ? stats.countTuntas : 0, f: `COUNTIF(${tuntasRange},"✓")` },
+        { v: hasP ? stats.countTidakTuntas : 0, f: `COUNTIF(${tidakRange},"✗")` }
       );
-      addSummaryRow('NILAI TERENDAH', hasP ? stats.minJumlah : '-', hasP ? stats.minNilai : '-', '-', '-');
-      addSummaryRow('NILAI TERTINGGI', hasP ? stats.maxJumlah : '-', hasP ? stats.maxNilai : '-', '-', '-');
-      addSummaryRow('RATA-RATA KELAS', hasP ? stats.avgJumlah : '-', hasP ? stats.avgNilai : '-', '-', '-', 'EEF2FF', '1E1B4B');
+      addSummaryRow(
+        'NILAI TERENDAH',
+        { v: hasP ? stats.minJumlah : '-', f: `IF(COUNT(${jmlRange})=0,"-",MIN(${jmlRange}))` },
+        { v: hasP ? stats.minNilai : '-', f: `IF(COUNT(${nilaiRange})=0,"-",MIN(${nilaiRange}))` },
+        { v: '-' },
+        { v: '-' }
+      );
+      addSummaryRow(
+        'NILAI TERTINGGI',
+        { v: hasP ? stats.maxJumlah : '-', f: `IF(COUNT(${jmlRange})=0,"-",MAX(${jmlRange}))` },
+        { v: hasP ? stats.maxNilai : '-', f: `IF(COUNT(${nilaiRange})=0,"-",MAX(${nilaiRange}))` },
+        { v: '-' },
+        { v: '-' }
+      );
+      addSummaryRow(
+        'RATA-RATA KELAS',
+        { v: hasP ? stats.avgJumlah : '-', f: `IF(COUNT(${jmlRange})=0,"-",ROUND(AVERAGE(${jmlRange}),2))` },
+        { v: hasP ? stats.avgNilai : '-', f: `IF(COUNT(${nilaiRange})=0,"-",ROUND(AVERAGE(${nilaiRange}),2))` },
+        { v: '-' },
+        { v: '-' },
+        'EEF2FF',
+        '1E1B4B'
+      );
 
-      // Baris Analisis Butir Soal (Rata-rata Skor, Kesukaran, Daya Pembeda)
-      if (itemStats.length > 0) {
+      // Baris Analisis Butir Soal (Rata-rata Skor, Kesukaran, Daya Pembeda — Semua dengan Rumus Dinamis)
+      if (itemStats.length > 0 && qCount > 0) {
         const shortKesukaran = (lbl: string) => {
           if (lbl === 'Mudah') return { code: 'Mdh', bg: 'DCFCE7', color: '065F46' };
           if (lbl === 'Sedang') return { code: 'Sdg', bg: 'FEF3C7', color: '92400E' };
@@ -760,16 +1056,20 @@ export default function AnalisisSoalPage() {
 
         // 1. Rata-rata Skor Soal
         const rAvgIdx = aoa.length;
+        const avgExcelRow = rAvgIdx + 1;
         const rAvg: any[] = [
           makeCell('RATA-RATA SKOR SOAL', { bold: true, sz: 8, color: '1E293B', bg: 'E2E8F0', align: 'left', border: summaryBorder }),
           makeCell('', { bg: 'E2E8F0', border: summaryBorder }),
           makeCell('', { bg: 'E2E8F0', border: summaryBorder }),
         ];
         merges.push({ s: { r: rAvgIdx, c: 0 }, e: { r: rAvgIdx, c: 2 } });
-        itemStats.forEach((it) => {
+        itemStats.forEach((it, qIdx) => {
+          const qCol = colIndexToLetter(3 + qIdx);
+          const qRange = `${qCol}${firstStudentRow}:${qCol}${lastStudentRow}`;
           rAvg.push(
             makeCell(hasP ? it.avgItemScore : '-', {
               t: hasP ? 'n' : 's',
+              f: `IF(COUNT(${qRange})=0,"-",ROUND(AVERAGE(${qRange}),1))`,
               bold: true,
               sz: 8,
               color: '1E293B',
@@ -782,22 +1082,27 @@ export default function AnalisisSoalPage() {
         for (let k = 0; k < 4; k++) {
           rAvg.push(makeCell(k === 0 ? '-' : '', { sz: 8, color: '94A3B8', bg: 'F1F5F9', align: 'center', border: summaryBorder }));
         }
-        merges.push({ s: { r: rAvgIdx, c: 3 + qCount }, e: { r: rAvgIdx, c: totalCols - 1 } });
+        merges.push({ s: { r: rAvgIdx, c: jmlColIdx }, e: { r: rAvgIdx, c: totalCols - 1 } });
         aoa.push(rAvg);
         rowHeights.push({ hpt: 14 });
 
-        // 2. Tingkat Kesukaran (P)
+        // 2. Tingkat Kesukaran (P) — Otomatis dari Rata-Rata Skor Soal / Bobot Soal
         const rPIdx = aoa.length;
+        const pExcelRow = rPIdx + 1;
         const rP: any[] = [
           makeCell('TINGKAT KESUKARAN (P)', { bold: true, sz: 8, color: '4C1D95', bg: 'F3E8FF', align: 'left', border: summaryBorder }),
           makeCell('', { bg: 'F3E8FF', border: summaryBorder }),
           makeCell('', { bg: 'F3E8FF', border: summaryBorder }),
         ];
         merges.push({ s: { r: rPIdx, c: 0 }, e: { r: rPIdx, c: 2 } });
-        itemStats.forEach((it) => {
+        itemStats.forEach((it, qIdx) => {
           const st = shortKesukaran(it.kesukaranLabel);
+          const qCol = colIndexToLetter(3 + qIdx);
+          const pFormula = `IF(AND(ISNUMBER(${qCol}${avgExcelRow}),${qCol}$${bobotExcelRow}>0),IF(${qCol}${avgExcelRow}/${qCol}$${bobotExcelRow}>=0.7,"Mdh",IF(${qCol}${avgExcelRow}/${qCol}$${bobotExcelRow}<0.3,"Skr","Sdg")),"-")`;
           rP.push(
             makeCell(st.code, {
+              t: 's',
+              f: pFormula,
               bold: true,
               sz: 7.5,
               color: st.color,
@@ -810,22 +1115,30 @@ export default function AnalisisSoalPage() {
         for (let k = 0; k < 4; k++) {
           rP.push(makeCell(k === 0 ? '-' : '', { sz: 8, color: '94A3B8', bg: 'F1F5F9', align: 'center', border: summaryBorder }));
         }
-        merges.push({ s: { r: rPIdx, c: 3 + qCount }, e: { r: rPIdx, c: totalCols - 1 } });
+        merges.push({ s: { r: rPIdx, c: jmlColIdx }, e: { r: rPIdx, c: totalCols - 1 } });
         aoa.push(rP);
         rowHeights.push({ hpt: 14 });
 
-        // 3. Daya Pembeda (D)
+        // 3. Daya Pembeda (D) — Rumus Dinamis AVERAGEIFS Kelompok Atas vs Bawah (Median)
         const rDIdx = aoa.length;
+        const dExcelRow = rDIdx + 1;
         const rD: any[] = [
           makeCell('DAYA PEMBEDA (D)', { bold: true, sz: 8, color: '134E4A', bg: 'CCFBF1', align: 'left', border: summaryBorder }),
           makeCell('', { bg: 'CCFBF1', border: summaryBorder }),
           makeCell('', { bg: 'CCFBF1', border: summaryBorder }),
         ];
         merges.push({ s: { r: rDIdx, c: 0 }, e: { r: rDIdx, c: 2 } });
-        itemStats.forEach((it) => {
+        const nAbsRange = `$${nilaiCol}$${firstStudentRow}:$${nilaiCol}$${lastStudentRow}`;
+        itemStats.forEach((it, qIdx) => {
           const st = shortDayaBeda(it.dayaBedaLabel);
+          const qCol = colIndexToLetter(3 + qIdx);
+          const qAbsRange = `${qCol}$${firstStudentRow}:${qCol}$${lastStudentRow}`;
+          const dExpr = `((AVERAGEIFS(${qAbsRange},${nAbsRange},">="&MEDIAN(${nAbsRange}))-IFERROR(AVERAGEIFS(${qAbsRange},${nAbsRange},"<"&MEDIAN(${nAbsRange})),AVERAGEIFS(${qAbsRange},${nAbsRange},"<="&MEDIAN(${nAbsRange}))))/${qCol}$${bobotExcelRow})`;
+          const dFormula = `IF(OR(COUNT(${nAbsRange})<2,${qCol}$${bobotExcelRow}<=0),"-",IFERROR(IF(${dExpr}>=0.4,"SB",IF(${dExpr}>=0.3,"B",IF(${dExpr}>=0.2,"C","J"))),"-"))`;
           rD.push(
             makeCell(st.code, {
+              t: 's',
+              f: dFormula,
               bold: true,
               sz: 7.5,
               color: st.color,
@@ -838,13 +1151,26 @@ export default function AnalisisSoalPage() {
         for (let k = 0; k < 4; k++) {
           rD.push(makeCell(k === 0 ? '-' : '', { sz: 8, color: '94A3B8', bg: 'F1F5F9', align: 'center', border: summaryBorder }));
         }
-        merges.push({ s: { r: rDIdx, c: 3 + qCount }, e: { r: rDIdx, c: totalCols - 1 } });
+        merges.push({ s: { r: rDIdx, c: jmlColIdx }, e: { r: rDIdx, c: totalCols - 1 } });
         aoa.push(rD);
         rowHeights.push({ hpt: 14 });
 
-        // Baris Keterangan Singkatan
+        // Conditional Formatting untuk Kesukaran (P) & Daya Pembeda (D)
+        const pSqref = `${firstQCol}${pExcelRow}:${lastQCol}${pExcelRow}`;
+        const dSqref = `${firstQCol}${dExcelRow}:${lastQCol}${dExcelRow}`;
+        conditionalFormats.push(
+          { sqref: pSqref, formula: `${firstQCol}${pExcelRow}="Mdh"`, bg: 'DCFCE7', color: '065F46', bold: true },
+          { sqref: pSqref, formula: `${firstQCol}${pExcelRow}="Sdg"`, bg: 'FEF3C7', color: '92400E', bold: true },
+          { sqref: pSqref, formula: `${firstQCol}${pExcelRow}="Skr"`, bg: 'FFE4E6', color: '9F1239', bold: true },
+          { sqref: dSqref, formula: `${firstQCol}${dExcelRow}="SB"`, bg: 'DCFCE7', color: '065F46', bold: true },
+          { sqref: dSqref, formula: `${firstQCol}${dExcelRow}="B"`, bg: 'DBEAFE', color: '1E40AF', bold: true },
+          { sqref: dSqref, formula: `${firstQCol}${dExcelRow}="C"`, bg: 'FEF3C7', color: '92400E', bold: true },
+          { sqref: dSqref, formula: `${firstQCol}${dExcelRow}="J"`, bg: 'FFE4E6', color: '9F1239', bold: true }
+        );
+
+        // Baris Keterangan Singkatan & Panduan Edit Rumus
         const rKetIdx = aoa.length;
-        const ketText = 'Keterangan: Kesukaran (Mdh = Mudah, Sdg = Sedang, Skr = Sukar)  |  Daya Pembeda (SB = Sangat Baik, B = Baik, C = Cukup, J = Jelek)';
+        const ketText = 'Keterangan: Kesukaran (Mdh = Mudah, Sdg = Sedang, Skr = Sukar)  |  Daya Pembeda (SB = Sangat Baik, B = Baik, C = Cukup, J = Jelek)  |  File dilengkapi rumus otomatis: edit skor soal, bobot, atau angka KKM di atas untuk menghitung ulang.';
         const rKet = Array.from({ length: totalCols }, (_, idx) =>
           makeCell(idx === 0 ? ketText : '', {
             italic: true,
@@ -897,7 +1223,7 @@ export default function AnalisisSoalPage() {
       { wch: Number(Math.max(5.0, maxJmlChars * 0.85 + 1.5).toFixed(2)) },   // Jml
       { wch: Number(Math.max(5.2, maxNilaiChars * 0.85 + 1.5).toFixed(2)) }, // Nilai
       { wch: 5.5 },                                                          // Tuntas
-      { wch: 5.2 }                                                           // Tidak
+      { wch: 6.0 }                                                           // Tidak
     );
 
     const namaKelas = selectedKelas !== 'ALL' ? kelasList.find(k => k.id === selectedKelas)?.nama_kelas || 'Semua_Kelas' : 'Semua_Kelas';
@@ -910,6 +1236,7 @@ export default function AnalisisSoalPage() {
       cols,
       rows: rowHeights,
       merges,
+      conditionalFormats,
       landscape: true,
     });
   };

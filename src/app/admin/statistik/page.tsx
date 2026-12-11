@@ -4,7 +4,13 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { filterDemoData, getWaliKelasInfo } from '@/lib/demo-filter';
 import { formatBobot, roundBobot } from '@/lib/soal-helper';
-import { downloadStyledXlsx, type StyledCell, type MergeRange } from '@/lib/styled-xlsx';
+import {
+  downloadStyledXlsx,
+  colIndexToLetter,
+  type StyledCell,
+  type MergeRange,
+  type ConditionalFormatRule,
+} from '@/lib/styled-xlsx';
 import {
   DEFAULT_JENIS_UJIAN,
   fetchPaketMetaAndJenis,
@@ -932,6 +938,7 @@ export default function StatistikPage() {
     v: string | number,
     opts: {
       t?: 's' | 'n';
+      f?: string;
       bold?: boolean;
       italic?: boolean;
       sz?: number;
@@ -943,6 +950,7 @@ export default function StatistikPage() {
   ): StyledCell => ({
     v,
     t: opts.t ?? (typeof v === 'number' ? 'n' : 's'),
+    ...(opts.f ? { f: opts.f } : {}),
     s: {
       font: {
         name: 'Calibri',
@@ -1211,11 +1219,22 @@ export default function StatistikPage() {
           ? 'Tanpa Kategori'
           : selectedJenisUjian;
     const pCount = activeSelectedMatrixPakets.length;
-    const totalCols = 2 + pCount + 3; // No, Nama, [Mapel...], Rata-Rata, Lolos KKM, Statistik KKM
+    const avgColIdx = 2 + pCount;
+    const lolosColIdx = 3 + pCount;
+    const statColIdx = 4 + pCount;
+    const totalCols = 5 + pCount; // No, Nama, [Mapel...], Rata-Rata, Lolos KKM, Statistik KKM
+
+    const firstPCol = colIndexToLetter(2);
+    const lastPCol = colIndexToLetter(2 + pCount - 1);
+    const avgCol = colIndexToLetter(avgColIdx);
+    const lolosCol = colIndexToLetter(lolosColIdx);
+    // Sel KKM editable diletakkan pada baris 2 (index 1) kolom Lolos KKM
+    const kkmCellRef = `$${lolosCol}$2`;
 
     const aoa: StyledCell[][] = [];
     const rows: Array<{ hpt: number }> = [];
     const merges: MergeRange[] = [];
+    const conditionalFormats: ConditionalFormatRule[] = [];
 
     aoa.push(
       Array.from({ length: totalCols }, (_, i) =>
@@ -1228,17 +1247,33 @@ export default function StatistikPage() {
     rows.push({ hpt: 18 });
 
     aoa.push(
-      Array.from({ length: totalCols }, (_, i) =>
-        cell(
-          i === 0
-            ? `Kelas: ${namaKelas}  |  Kategori: ${labelJenis}  |  KKM: ${kkm}  |  Mapel Terpilih: ${pCount}  |  Rata-Rata Kelas: ${matrixClassSummary.overallAvg !== null ? formatBobot(matrixClassSummary.overallAvg) : '-'}  (Kolom hijau = nilai ≥ KKM)`
-            : '',
-          { sz: 8.5, color: '475569', align: 'center' }
-        )
-      )
+      Array.from({ length: totalCols }, (_, i) => {
+        if (i === 0) {
+          return cell(
+            `Kelas: ${namaKelas}  |  Kategori: ${labelJenis}  |  Mapel Terpilih: ${pCount}  |  Hijau = Nilai ≥ KKM`,
+            { sz: 8.5, color: '475569', align: 'left' }
+          );
+        }
+        if (i === avgColIdx) {
+          return cell('KKM:', {
+            bold: true, sz: 8.5, color: '312E81', bg: 'EEF2FF', align: 'right', border: thinBorder,
+          });
+        }
+        if (i === lolosColIdx) {
+          return cell(kkm, {
+            t: 'n', bold: true, sz: 9, color: '92400E', bg: 'FEF3C7', align: 'center', border: thinBorder,
+          });
+        }
+        if (i === statColIdx) {
+          return cell('(Edit nilai atau angka KKM untuk hitung ulang otomatis)', {
+            italic: true, sz: 7.5, color: '64748B', align: 'left',
+          });
+        }
+        return cell('', { sz: 8.5, color: '475569', align: 'left' });
+      })
     );
-    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } });
-    rows.push({ hpt: 15 });
+    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: avgColIdx - 1 } });
+    rows.push({ hpt: 15.5 });
 
     const hdr: StyledCell[] = [
       cell('No', { bold: true, sz: 8.5, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
@@ -1263,7 +1298,10 @@ export default function StatistikPage() {
     aoa.push(hdr);
     rows.push({ hpt: 17 });
 
+    const firstStudentRow = aoa.length + 1;
     sourceList.forEach((r, idx) => {
+      const excelRow = firstStudentRow + idx;
+      const rowScoreRange = `${firstPCol}${excelRow}:${lastPCol}${excelRow}`;
       const rowCells: StyledCell[] = [
         cell(idx + 1, { t: 'n', bold: true, sz: 8.5, bg: 'F8FAFC', border: thinBorder }),
         cell(r.nama || '-', { bold: true, sz: 8.5, align: 'left', border: thinBorder }),
@@ -1291,11 +1329,13 @@ export default function StatistikPage() {
         }
       });
 
-      // Kolom Rata-Rata (hijau jika >= KKM)
+      // Kolom Rata-Rata (Rumus AVERAGE otomatis dari mapel yang sudah dikerjakan, hijau jika >= KKM)
+      const avgFormula = `IF(COUNT(${rowScoreRange})=0,"-",ROUND(AVERAGE(${rowScoreRange}),2))`;
       if (r.rataRata !== null) {
         rowCells.push(
           cell(r.rataRata, {
             t: 'n',
+            f: avgFormula,
             bold: true,
             sz: 8.5,
             color: r.rataRataTuntas ? '064E3B' : '9F1239',
@@ -1304,15 +1344,18 @@ export default function StatistikPage() {
           })
         );
       } else {
-        rowCells.push(cell('-', { sz: 8, color: '94A3B8', bg: 'F8FAFC', border: thinBorder }));
+        rowCells.push(cell('-', { t: 's', f: avgFormula, sz: 8, color: '94A3B8', bg: 'F8FAFC', border: thinBorder }));
       }
 
-      // Kolom Lolos KKM (X/Y)
+      // Kolom Lolos KKM (X/Y) otomatis mengikuti nilai & KKM
       const lolosRatio = r.sudahCount > 0 ? `${r.lolosKkmCount}/${r.sudahCount}` : '-';
+      const lolosFormula = `IF(COUNT(${rowScoreRange})=0,"-",COUNTIF(${rowScoreRange},">="&${kkmCellRef})&"/"&COUNT(${rowScoreRange}))`;
       const lolosAll = r.sudahCount > 0 && r.lolosKkmCount === r.sudahCount;
       const lolosPartial = r.lolosKkmCount > 0 && r.lolosKkmCount < r.sudahCount;
       rowCells.push(
         cell(lolosRatio, {
+          t: 's',
+          f: lolosFormula,
           bold: true,
           sz: 8.5,
           color: lolosAll ? '065F46' : lolosPartial ? '92400E' : r.sudahCount > 0 ? '9F1239' : '94A3B8',
@@ -1336,43 +1379,122 @@ export default function StatistikPage() {
       rows.push({ hpt: 15 });
     });
 
-    // Baris Ringkasan Rata-Rata Kelas di bagian bawah
+    const lastStudentRow = firstStudentRow + sourceList.length - 1;
+    const summaryExcelRow = lastStudentRow + 1;
+    const avgColRange = `${avgCol}${firstStudentRow}:${avgCol}${lastStudentRow}`;
+
+    // Baris Ringkasan Rata-Rata Kelas di bagian bawah (Rumus AVERAGE otomatis)
     const summaryCells: StyledCell[] = [
       cell('', { bold: true, sz: 8.5, bg: 'E2E8F0', border: thinBorder }),
       cell('RATA-RATA KELAS', { bold: true, sz: 8.5, align: 'left', color: '0F172A', bg: 'E2E8F0', border: thinBorder }),
-      ...matrixClassSummary.perPaket.map((s) =>
-        s.avg !== null
+      ...matrixClassSummary.perPaket.map((s, pIdx) => {
+        const pCol = colIndexToLetter(2 + pIdx);
+        const pRange = `${pCol}${firstStudentRow}:${pCol}${lastStudentRow}`;
+        const pAvgFormula = `IF(COUNT(${pRange})=0,"-",ROUND(AVERAGE(${pRange}),2))`;
+        return s.avg !== null
           ? cell(s.avg, {
               t: 'n',
+              f: pAvgFormula,
               bold: true,
               sz: 8.5,
               color: s.isTuntas ? '064E3B' : '9F1239',
               bg: s.isTuntas ? 'BBF7D0' : 'FECDD3',
               border: thinBorder,
             })
-          : cell('-', { sz: 8, color: '64748B', bg: 'E2E8F0', border: thinBorder })
-      ),
+          : cell('-', { t: 's', f: pAvgFormula, sz: 8, color: '64748B', bg: 'E2E8F0', border: thinBorder });
+      }),
       matrixClassSummary.overallAvg !== null
         ? cell(matrixClassSummary.overallAvg, {
             t: 'n',
+            f: `IF(COUNT(${avgColRange})=0,"-",ROUND(AVERAGE(${avgColRange}),2))`,
             bold: true,
             sz: 8.5,
             color: matrixClassSummary.overallAvgTuntas ? '064E3B' : '9F1239',
             bg: matrixClassSummary.overallAvgTuntas ? '86EFAC' : 'FECDD3',
             border: thinBorder,
           })
-        : cell('-', { sz: 8, color: '64748B', bg: 'E2E8F0', border: thinBorder }),
+        : cell('-', {
+            t: 's',
+            f: `IF(COUNT(${avgColRange})=0,"-",ROUND(AVERAGE(${avgColRange}),2))`,
+            sz: 8,
+            color: '64748B',
+            bg: 'E2E8F0',
+            border: thinBorder,
+          }),
       cell(
         `${matrixClassSummary.totalSiswaAvgTuntas}/${matrixClassSummary.totalSiswaSudahMinimal1}`,
-        { bold: true, sz: 8.5, color: '0F172A', bg: 'E2E8F0', border: thinBorder }
+        {
+          t: 's',
+          f: `COUNTIF(${avgColRange},">="&${kkmCellRef})&"/"&COUNT(${avgColRange})`,
+          bold: true,
+          sz: 8.5,
+          color: '0F172A',
+          bg: 'E2E8F0',
+          border: thinBorder,
+        }
       ),
       cell(
         `${matrixClassSummary.totalSiswaAvgTuntas} dari ${matrixClassSummary.totalSiswaSudahMinimal1} siswa punya rata-rata ≥ KKM (${kkm})`,
-        { bold: true, sz: 8, align: 'left', color: '0F172A', bg: 'E2E8F0', border: thinBorder }
+        {
+          t: 's',
+          f: `COUNTIF(${avgColRange},">="&${kkmCellRef})&" dari "&COUNT(${avgColRange})&" siswa punya rata-rata ≥ KKM ("&${kkmCellRef}&")"`,
+          bold: true,
+          sz: 8,
+          align: 'left',
+          color: '0F172A',
+          bg: 'E2E8F0',
+          border: thinBorder,
+        }
       ),
     ];
     aoa.push(summaryCells);
     rows.push({ hpt: 16 });
+
+    // Conditional Formatting otomatis: warna hijau/merah ikut berubah saat nilai atau KKM diedit di Excel
+    conditionalFormats.push(
+      {
+        sqref: `${firstPCol}${firstStudentRow}:${lastPCol}${lastStudentRow}`,
+        formula: `AND(ISNUMBER(${firstPCol}${firstStudentRow}),${firstPCol}${firstStudentRow}>=${kkmCellRef})`,
+        bg: 'DCFCE7',
+        color: '065F46',
+        bold: true,
+      },
+      {
+        sqref: `${firstPCol}${firstStudentRow}:${lastPCol}${lastStudentRow}`,
+        formula: `AND(ISNUMBER(${firstPCol}${firstStudentRow}),${firstPCol}${firstStudentRow}<${kkmCellRef})`,
+        bg: 'FFE4E6',
+        color: '9F1239',
+        bold: true,
+      },
+      {
+        sqref: `${avgCol}${firstStudentRow}:${avgCol}${summaryExcelRow}`,
+        formula: `AND(ISNUMBER(${avgCol}${firstStudentRow}),${avgCol}${firstStudentRow}>=${kkmCellRef})`,
+        bg: 'BBF7D0',
+        color: '064E3B',
+        bold: true,
+      },
+      {
+        sqref: `${avgCol}${firstStudentRow}:${avgCol}${summaryExcelRow}`,
+        formula: `AND(ISNUMBER(${avgCol}${firstStudentRow}),${avgCol}${firstStudentRow}<${kkmCellRef})`,
+        bg: 'FFE4E6',
+        color: '9F1239',
+        bold: true,
+      },
+      {
+        sqref: `${firstPCol}${summaryExcelRow}:${lastPCol}${summaryExcelRow}`,
+        formula: `AND(ISNUMBER(${firstPCol}${summaryExcelRow}),${firstPCol}${summaryExcelRow}>=${kkmCellRef})`,
+        bg: 'BBF7D0',
+        color: '064E3B',
+        bold: true,
+      },
+      {
+        sqref: `${firstPCol}${summaryExcelRow}:${lastPCol}${summaryExcelRow}`,
+        formula: `AND(ISNUMBER(${firstPCol}${summaryExcelRow}),${firstPCol}${summaryExcelRow}<${kkmCellRef})`,
+        bg: 'FECDD3',
+        color: '9F1239',
+        bold: true,
+      }
+    );
 
     const maxNama = sourceList.reduce((m, s) => Math.max(m, (s.nama || '').length), 14);
     const maxStat = sourceList.reduce((m, s) => Math.max(m, (s.kkmSummaryText || '').length), 24);
@@ -1394,6 +1516,7 @@ export default function StatistikPage() {
       cols,
       rows,
       merges,
+      conditionalFormats,
       landscape: true,
     });
   };

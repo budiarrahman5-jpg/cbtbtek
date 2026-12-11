@@ -1,6 +1,8 @@
 export interface StyledCell {
   v: string | number;
   t?: 's' | 'n';
+  /** Formula Excel dalam bahasa Inggris tanpa awalan '=' (misal: SUM(D6:AG6)) */
+  f?: string;
   s?: {
     font?: {
       name?: string;
@@ -27,6 +29,17 @@ export interface StyledCell {
   };
 }
 
+export interface ConditionalFormatRule {
+  /** Rentang sel Excel, misal: "D6:AG35" atau "AJ6:AJ35" */
+  sqref: string;
+  /** Rumus kondisi tanpa awalan '=', relatif terhadap sel kiri-atas sqref */
+  formula: string;
+  bg?: string;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+}
+
 export interface MergeRange {
   s: { r: number; c: number };
   e: { r: number; c: number };
@@ -38,7 +51,19 @@ export interface StyledSheetOptions {
   cols: Array<{ wch: number }>;
   rows: Array<{ hpt: number }>;
   merges?: MergeRange[];
+  conditionalFormats?: ConditionalFormatRule[];
   landscape?: boolean;
+}
+
+export function colIndexToLetter(colIdx: number): string {
+  let n = colIdx + 1;
+  let s = '';
+  while (n > 0) {
+    const mod = (n - 1) % 26;
+    s = String.fromCharCode(65 + mod) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
 }
 
 function escapeXml(str: string): string {
@@ -48,17 +73,6 @@ function escapeXml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
-}
-
-function colIndexToLetter(colIdx: number): string {
-  let n = colIdx + 1;
-  let s = '';
-  while (n > 0) {
-    const mod = (n - 1) % 26;
-    s = String.fromCharCode(65 + mod) + s;
-    n = Math.floor((n - 1) / 26);
-  }
-  return s;
 }
 
 function toArgb(rgb?: string, fallback = 'FF1E293B'): string {
@@ -276,8 +290,19 @@ export function generateStyledXlsxBytes(opts: StyledSheetOptions): Uint8Array {
       const ref = `${colIndexToLetter(c)}${r + 1}`;
       const sIdx = getStyleIdx(cell);
       const isNum = (cell.t === 'n' || typeof cell.v === 'number') && typeof cell.v === 'number' && Number.isFinite(cell.v);
+      const rawFormula = cell.f ? cell.f.replace(/^=/, '').trim() : '';
 
-      if (isNum) {
+      if (rawFormula) {
+        const fXml = `<f>${escapeXml(rawFormula)}</f>`;
+        if (isNum) {
+          cellXmlList.push(`<c r="${ref}" s="${sIdx}">${fXml}<v>${cell.v}</v></c>`);
+        } else {
+          const strVal = String(cell.v ?? '');
+          cellXmlList.push(
+            `<c r="${ref}" s="${sIdx}" t="str">${fXml}<v>${escapeXml(strVal)}</v></c>`
+          );
+        }
+      } else if (isNum) {
         cellXmlList.push(`<c r="${ref}" s="${sIdx}"><v>${cell.v}</v></c>`);
       } else {
         const strVal = String(cell.v ?? '');
@@ -307,6 +332,55 @@ export function generateStyledXlsxBytes(opts: StyledSheetOptions): Uint8Array {
         .join('')}</mergeCells>`
     : '';
 
+  // Conditional Formatting & Differential Formats (dxfs)
+  const cfRules = opts.conditionalFormats || [];
+  const dxfs: string[] = [];
+  const dxfIndex = new Map<string, number>();
+  const cfGrouped = new Map<string, Array<{ formula: string; dxfId: number; priority: number }>>();
+  let cfPriority = 1;
+
+  for (const rule of cfRules) {
+    const cleanFormula = (rule.formula || '').replace(/^=/, '').trim();
+    if (!rule.sqref || !cleanFormula) continue;
+
+    const bgArgb = rule.bg ? toArgb(rule.bg) : '';
+    const colorArgb = rule.color ? toArgb(rule.color) : '';
+    const boldFlag = rule.bold ? 1 : 0;
+    const italicFlag = rule.italic ? 1 : 0;
+    const dxfKey = `${bgArgb}|${colorArgb}|${boldFlag}|${italicFlag}`;
+
+    let dxfId = dxfIndex.get(dxfKey);
+    if (dxfId === undefined) {
+      dxfId = dxfs.length;
+      dxfIndex.set(dxfKey, dxfId);
+      const fontParts: string[] = [];
+      if (boldFlag) fontParts.push('<b/>');
+      if (italicFlag) fontParts.push('<i/>');
+      if (colorArgb) fontParts.push(`<color rgb="${colorArgb}"/>`);
+      const fontXml = fontParts.length > 0 ? `<font>${fontParts.join('')}</font>` : '';
+      const fillXml = bgArgb
+        ? `<fill><patternFill patternType="solid"><fgColor rgb="${bgArgb}"/><bgColor rgb="${bgArgb}"/></patternFill></fill>`
+        : '';
+      dxfs.push(`<dxf>${fontXml}${fillXml}</dxf>`);
+    }
+
+    const list = cfGrouped.get(rule.sqref) || [];
+    list.push({ formula: cleanFormula, dxfId, priority: cfPriority++ });
+    cfGrouped.set(rule.sqref, list);
+  }
+
+  const conditionalFormattingXml = Array.from(cfGrouped.entries())
+    .map(([sqref, rules]) => {
+      const rulesXml = rules
+        .map(
+          (r) =>
+            `<cfRule type="expression" dxfId="${r.dxfId}" priority="${r.priority}"><formula>${escapeXml(r.formula)}</formula></cfRule>`
+        )
+        .join('');
+      return `<conditionalFormatting sqref="${escapeXml(sqref)}">${rulesXml}</conditionalFormatting>`;
+    })
+    .join('');
+
   const orientation = opts.landscape !== false ? 'landscape' : 'portrait';
 
   const sheetXml =
@@ -318,9 +392,12 @@ export function generateStyledXlsxBytes(opts: StyledSheetOptions): Uint8Array {
     colsXml +
     `<sheetData>${rowXmlList.join('')}</sheetData>` +
     mergesXml +
+    conditionalFormattingXml +
     `<pageMargins left="0.25" right="0.25" top="0.35" bottom="0.35" header="0.2" footer="0.2"/>` +
     `<pageSetup paperSize="9" orientation="${orientation}" fitToWidth="1" fitToHeight="0"/>` +
     `</worksheet>`;
+
+  const dxfsXml = `<dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs>`;
 
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -331,6 +408,7 @@ export function generateStyledXlsxBytes(opts: StyledSheetOptions): Uint8Array {
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
     `<cellXfs count="${cellXfs.length}">${cellXfs.join('')}</cellXfs>` +
     `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+    dxfsXml +
     `</styleSheet>`;
 
   const safeSheetName = escapeXml((opts.sheetName || 'Analisis Matriks').slice(0, 31));
@@ -339,6 +417,7 @@ export function generateStyledXlsxBytes(opts: StyledSheetOptions): Uint8Array {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
     `<sheets><sheet name="${safeSheetName}" sheetId="1" r:id="rId1"/></sheets>` +
+    `<calcPr calcId="191029" fullCalcOnLoad="1"/>` +
     `</workbook>`;
 
   const workbookRelsXml =
