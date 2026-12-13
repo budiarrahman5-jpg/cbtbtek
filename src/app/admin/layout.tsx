@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { 
   LayoutDashboard, Users, Package, Archive, 
-  FileText, PlusCircle, Trophy, PieChart, TrendingUp, PowerOff,
+  FileText, PlusCircle, Trophy, PieChart, TrendingUp, PowerOff, Sparkles,
   Settings, Server, Menu, X, LogOut, ChevronRight, MonitorPlay, Bell
 } from 'lucide-react';
 import clsx from 'clsx';
@@ -21,6 +21,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [appLogo, setAppLogo] = useState('/logo.png');
   const [waliKelasNames, setWaliKelasNames] = useState<string[]>([]);
   const [isCheckingAccess, setIsCheckingAccess] = useState(true);
+  const [isRemedialEnabled, setIsRemedialEnabled] = useState(false);
 
   const WALI_ALLOWED_PATHS = [
     '/admin',
@@ -67,6 +68,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           localStorage.setItem('cbt_app_logo', logoItem.nilai);
           updateFavicon(logoItem.nilai);
         }
+        const remItem = data.find((d: any) => d.kunci === 'fitur_remedial_aktif');
+        const remEnabled = remItem?.nilai === 'true';
+        setIsRemedialEnabled(remEnabled);
+        localStorage.setItem('cbt_fitur_remedial_aktif', remEnabled ? 'true' : 'false');
       }
     };
     fetchConfig();
@@ -79,9 +84,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         setAppLogo(updatedLogo);
         updateFavicon(updatedLogo);
       }
+      const updatedRem = localStorage.getItem('cbt_fitur_remedial_aktif');
+      if (updatedRem !== null) setIsRemedialEnabled(updatedRem === 'true');
     };
     window.addEventListener('cbt_settings_updated', handleUpdate);
-    return () => window.removeEventListener('cbt_settings_updated', handleUpdate);
+    window.addEventListener('cbt_remedial_toggle', handleUpdate);
+    return () => {
+      window.removeEventListener('cbt_settings_updated', handleUpdate);
+      window.removeEventListener('cbt_remedial_toggle', handleUpdate);
+    };
   }, []);
 
   useEffect(() => {
@@ -264,6 +275,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'Hasil Ujian', path: '/admin/hasil', icon: Trophy },
     { name: 'Analisis Butir Soal', path: '/admin/analisis', icon: PieChart },
     { name: 'Statistik', path: '/admin/statistik', icon: TrendingUp },
+    ...(isRemedialEnabled ? [{ name: 'Kontrol Remedial', path: '/adminremedial', icon: Sparkles }] : []),
     { name: 'Pengaturan', path: '/admin/pengaturan', icon: Settings },
   ];
 

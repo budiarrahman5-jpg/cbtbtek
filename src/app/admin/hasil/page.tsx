@@ -13,6 +13,11 @@ import {
   sanitizeBobotInput,
   parseSkorValue,
 } from '@/lib/soal-helper';
+import {
+  computeNilaiRemedialAkhir,
+  fetchRemedialResultsMap,
+  type RemedialStudentResult,
+} from '@/lib/remedial';
 import { Trophy, Download, Search, Calculator, Sparkles, CheckSquare, Trash2, RefreshCw, Printer, FileText, X, Image as ImageIcon, Upload, CheckCircle2, Clock, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -28,6 +33,8 @@ export default function HasilUjianPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isAILoading, setIsAILoading] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
+  const [isRemedialEnabled, setIsRemedialEnabled] = useState(false);
+  const [remedialResultsMap, setRemedialResultsMap] = useState<Record<string, RemedialStudentResult>>({});
   const [modalKoreksi, setModalKoreksi] = useState<{isOpen: boolean, data: any, soalList: any[]}>({
     isOpen: false, data: null, soalList: []
   });
@@ -455,16 +462,41 @@ export default function HasilUjianPage() {
       }
     }
 
-    const { data: pengData } = await supabase.from('pengaturan').select('*');
+    const [{ data: pengData }, remMap] = await Promise.all([
+      supabase.from('pengaturan').select('*'),
+      fetchRemedialResultsMap(),
+    ]);
     if (pengData) {
       const map: Record<string, string> = {};
       pengData.forEach((item: any) => { map[item.kunci] = item.nilai; });
+      setIsRemedialEnabled(map.fitur_remedial_aktif === 'true');
       setKopSettings(prev => ({
         ...prev,
         namaSekolah: map.nama_aplikasi || prev.namaSekolah,
         kkm: Number(map.nilai_kkm) || prev.kkm
       }));
     }
+    setRemedialResultsMap(remMap);
+  };
+
+  const getRemedialInfoForRow = (h: any) => {
+    const rec = remedialResultsMap[`${h.paket_id}::${h.user_id}`] || null;
+    if (!rec) return null;
+    const nilaiUtama = Number(h.skor_akhir ?? 0);
+    const kkmVal = kopSettings.kkm || rec.kkm || 75;
+    if (nilaiUtama >= kkmVal) {
+      return {
+        record: rec,
+        nilaiTampil: null as number | null,
+        isTuntasUtama: true,
+      };
+    }
+    const capped = computeNilaiRemedialAkhir(nilaiUtama, rec.skor_remedial_mentah, kkmVal);
+    return {
+      record: rec,
+      nilaiTampil: capped,
+      isTuntasUtama: false,
+    };
   };
 
   const fetchHasil = async () => {
@@ -695,16 +727,24 @@ export default function HasilUjianPage() {
   const handleDownloadExcel = () => {
     if (filteredHasil.length === 0) return alert('Tidak ada data untuk diunduh.');
 
-    const dataToExport = filteredHasil.map((h, i) => ({
-      'No': i + 1,
-      'Nama Siswa': h.users?.nama || '-',
-      'Kelas': kelasList.find(k => k.id === h.users?.kelas_id)?.nama_kelas || '-',
-      'Paket Ujian': h.paket?.nama_paket || '-',
-      'Nilai (Skor Akhir)': h.skor_akhir,
-      'Cheat Count': h.cheat_count,
-      'Waktu Sisa (detik)': h.waktu_sisa,
-      'Status Koreksi': h.status_koreksi
-    }));
+    const dataToExport = filteredHasil.map((h, i) => {
+      const base: Record<string, any> = {
+        'No': i + 1,
+        'Nama Siswa': h.users?.nama || '-',
+        'Kelas': kelasList.find(k => k.id === h.users?.kelas_id)?.nama_kelas || '-',
+        'Paket Ujian': h.paket?.nama_paket || '-',
+        'Nilai (Skor Akhir)': h.skor_akhir,
+      };
+      if (isRemedialEnabled) {
+        const remInfo = getRemedialInfoForRow(h);
+        base['Nilai Remedial (Max KKM)'] =
+          remInfo && remInfo.nilaiTampil !== null ? remInfo.nilaiTampil : '-';
+      }
+      base['Cheat Count'] = h.cheat_count;
+      base['Waktu Sisa (detik)'] = h.waktu_sisa;
+      base['Status Koreksi'] = h.status_koreksi;
+      return base;
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
     const workbook = XLSX.utils.book_new();
@@ -1134,6 +1174,11 @@ export default function HasilUjianPage() {
                     Nilai (Skor Akhir)<SortIcon col="skor" />
                   </button>
                 </th>
+                {isRemedialEnabled && (
+                  <th className="p-3 font-semibold text-center text-emerald-800 bg-emerald-50/70">
+                    Nilai Remedial
+                  </th>
+                )}
                 <th className="p-3 font-semibold text-center">
                   <button onClick={() => handleSort('cheat')} className="flex items-center gap-0.5 hover:text-indigo-700 transition-colors font-semibold mx-auto">
                     Cheat Count<SortIcon col="cheat" />
@@ -1150,11 +1195,13 @@ export default function HasilUjianPage() {
             </thead>
             <tbody>
               {isLoading ? (
-                <tr><td colSpan={9} className="p-8 text-center text-gray-500 font-bold">Memuat hasil...</td></tr>
+                <tr><td colSpan={isRemedialEnabled ? 10 : 9} className="p-8 text-center text-gray-500 font-bold">Memuat hasil...</td></tr>
               ) : filteredHasil.length === 0 ? (
-                <tr><td colSpan={9} className="p-8 text-center text-gray-500">Tidak ada data hasil.</td></tr>
+                <tr><td colSpan={isRemedialEnabled ? 10 : 9} className="p-8 text-center text-gray-500">Tidak ada data hasil.</td></tr>
               ) : (
-                filteredHasil.map(h => (
+                filteredHasil.map(h => {
+                  const remInfo = isRemedialEnabled ? getRemedialInfoForRow(h) : null;
+                  return (
                   <tr key={h.id} className={`border-b hover:bg-gray-50 transition-colors ${selectedHasilIds.includes(h.id) ? 'bg-indigo-50/40' : ''}`}>
                     <td className="p-3 text-center">
                       <input 
@@ -1174,6 +1221,31 @@ export default function HasilUjianPage() {
                          {formatBobot(h.skor_akhir)}
                        </span>
                     </td>
+                    {isRemedialEnabled && (
+                      <td className="p-3 text-center bg-emerald-50/30">
+                        {remInfo && remInfo.nilaiTampil !== null ? (
+                          <div className="flex flex-col items-center">
+                            <span
+                              className={`px-2.5 py-1 rounded font-black ${
+                                remInfo.nilaiTampil >= kopSettings.kkm
+                                  ? 'text-emerald-800 bg-emerald-100 border border-emerald-300'
+                                  : 'text-amber-800 bg-amber-100 border border-amber-300'
+                              }`}
+                              title={`Skor mentah remedial: ${formatBobot(remInfo.record.skor_remedial_mentah)} (naik maksimal sampai KKM ${kopSettings.kkm})`}
+                            >
+                              {formatBobot(remInfo.nilaiTampil)}
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-400 mt-0.5">
+                              Max KKM
+                            </span>
+                          </div>
+                        ) : h.skor_akhir >= kopSettings.kkm ? (
+                          <span className="text-[11px] font-semibold text-slate-400">Tuntas</span>
+                        ) : (
+                          <span className="text-xs text-slate-400">-</span>
+                        )}
+                      </td>
+                    )}
                     <td className="p-3 text-center">
                       <span className={h.cheat_count > 0 ? "text-red-600 font-bold" : "text-gray-400"}>
                         {h.cheat_count}x
@@ -1223,7 +1295,8 @@ export default function HasilUjianPage() {
                        </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1714,6 +1787,7 @@ export default function HasilUjianPage() {
                       <th style={{ width: '85px' }}>Kelas</th>
                       <th style={{ textAlign: 'left' }}>Paket Soal</th>
                       <th style={{ width: '60px' }}>Nilai</th>
+                      {isRemedialEnabled && <th style={{ width: '68px' }}>Nilai Rem.</th>}
                       <th style={{ width: '65px' }}>Pelanggaran</th>
                       <th style={{ width: '90px' }}>Status Koreksi</th>
                       <th style={{ width: '85px' }}>Keterangan</th>
@@ -1721,10 +1795,13 @@ export default function HasilUjianPage() {
                   </thead>
                   <tbody>
                     {filteredHasil.length === 0 ? (
-                      <tr><td colSpan={8} className="text-center text-gray-500">Tidak ada data hasil.</td></tr>
+                      <tr><td colSpan={isRemedialEnabled ? 9 : 8} className="text-center text-gray-500">Tidak ada data hasil.</td></tr>
                     ) : (
                       filteredHasil.map((h, i) => {
-                        const isTuntas = h.skor_akhir >= kopSettings.kkm;
+                        const remInfo = isRemedialEnabled ? getRemedialInfoForRow(h) : null;
+                        const effectiveScore =
+                          remInfo && remInfo.nilaiTampil !== null ? remInfo.nilaiTampil : h.skor_akhir;
+                        const isTuntas = effectiveScore >= kopSettings.kkm;
                         return (
                           <tr key={h.id} className="text-gray-800">
                             <td className="text-center">{i + 1}</td>
@@ -1732,6 +1809,13 @@ export default function HasilUjianPage() {
                             <td className="text-center">{kelasList.find(k => k.id === h.users?.kelas_id)?.nama_kelas || '-'}</td>
                             <td className="text-left">{h.paket?.nama_paket || '-'}</td>
                             <td className="text-center font-bold">{formatBobot(h.skor_akhir)}</td>
+                            {isRemedialEnabled && (
+                              <td className="text-center font-bold">
+                                {remInfo && remInfo.nilaiTampil !== null
+                                  ? formatBobot(remInfo.nilaiTampil)
+                                  : '-'}
+                              </td>
+                            )}
                             <td className="text-center">{h.cheat_count > 0 ? `${h.cheat_count}x` : '0'}</td>
                             <td className="text-center">{h.status_koreksi}</td>
                             <td className={`text-center font-bold ${isTuntas ? 'badge-tuntas text-green-700' : 'badge-remidial text-red-600'}`}>

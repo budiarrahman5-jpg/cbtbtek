@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
-import { Settings, Save, ShieldAlert, ShieldCheck, Smartphone, Users, Info, Search, X, UserPlus, Edit3, Trash2, Check, Eye, EyeOff } from 'lucide-react';
+import { Settings, Save, ShieldAlert, ShieldCheck, Smartphone, Users, Info, Search, X, UserPlus, Edit3, Trash2, Check, Eye, EyeOff, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 
 export default function PengaturanPage() {
@@ -21,6 +22,7 @@ export default function PengaturanPage() {
     groq_api_key: '',
     gemini_api_key: '',
     ai_provider: 'auto',
+    fitur_remedial_aktif: 'false',
   });
   const [isLoading, setIsLoading] = useState(true);
   const [adminUser, setAdminUser] = useState<any>(null);
@@ -28,6 +30,7 @@ export default function PengaturanPage() {
   const [newPassword, setNewPassword] = useState('');
   const [isDemo, setIsDemo] = useState(false);
   const [showPanduanModal, setShowPanduanModal] = useState(false);
+  const [showRemedialInfoModal, setShowRemedialInfoModal] = useState(false);
 
   // Data Siswa & Kelas untuk Proteksi Layar Khusus
   const [siswaList, setSiswaList] = useState<any[]>([]);
@@ -316,11 +319,25 @@ export default function PengaturanPage() {
   };
 
   const simpanPengaturan = async () => {
-    // Upsert pengaturan (jika menggunakan kunci = primary key di Supabase)
-    const upsertData = Object.keys(settings).map(kunci => ({
-      kunci,
-      nilai: settings[kunci]
-    }));
+    // Jangan timpa kunci dinamis milik modul lain (remedial, paket meta, wali kelas)
+    const excludedKeys = new Set([
+      'remedial_config',
+      'paket_meta_config',
+      'jenis_ujian_list',
+      'akun_wali_kelas',
+    ]);
+    const excludedPrefixes = ['remedial_ai_soal_', 'remedial_res_', 'remedial_pres_'];
+
+    const upsertData = Object.keys(settings)
+      .filter(
+        (kunci) =>
+          !excludedKeys.has(kunci) &&
+          !excludedPrefixes.some((pref) => kunci.startsWith(pref))
+      )
+      .map((kunci) => ({
+        kunci,
+        nilai: settings[kunci],
+      }));
 
     const { error } = await supabase.from('pengaturan').upsert(upsertData, { onConflict: 'kunci' });
     
@@ -331,6 +348,7 @@ export default function PengaturanPage() {
       const appLogo = settings.logo_aplikasi?.trim() || '/logo.png';
       localStorage.setItem('cbt_app_name', appName);
       localStorage.setItem('cbt_app_logo', appLogo);
+      localStorage.setItem('cbt_fitur_remedial_aktif', settings.fitur_remedial_aktif === 'true' ? 'true' : 'false');
 
       // Update favicon browser secara dinamis
       if (typeof document !== 'undefined') {
@@ -344,6 +362,7 @@ export default function PengaturanPage() {
       }
 
       window.dispatchEvent(new Event('cbt_settings_updated'));
+      window.dispatchEvent(new Event('cbt_remedial_toggle'));
       alert('Pengaturan berhasil disimpan!');
     }
   };
@@ -976,6 +995,54 @@ export default function PengaturanPage() {
           </div>
         </div>
 
+        {/* Pengaturan Aktivasi Fitur & Menu Remedial */}
+        <div className="bg-emerald-50/60 p-5 rounded-xl border-2 border-emerald-200 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <input
+                id="toggle-fitur-remedial"
+                type="checkbox"
+                checked={settings.fitur_remedial_aktif === 'true'}
+                onChange={(e) => handleChange('fitur_remedial_aktif', e.target.checked ? 'true' : 'false')}
+                className="mt-1 w-5 h-5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+              />
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label
+                    htmlFor="toggle-fitur-remedial"
+                    className="font-extrabold text-sm sm:text-base text-emerald-950 cursor-pointer select-none flex items-center gap-1.5"
+                  >
+                    <Sparkles size={16} className="text-emerald-600" />
+                    <span>Aktifkan Fitur &amp; Menu Remedial</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowRemedialInfoModal(true)}
+                    className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 transition cursor-pointer"
+                    title="Lihat penjelasan lengkap fitur Remedial"
+                    aria-label="Penjelasan fitur Remedial"
+                  >
+                    <Info size={14} />
+                  </button>
+                </div>
+                <p className="text-xs text-emerald-900/80 mt-1 leading-relaxed">
+                  Jika dicentang &amp; disimpan: membuka halaman siswa <strong>/remedial</strong>, panel guru <strong>/adminremedial</strong>, kolom <strong>Nilai Remedial (mentok KKM)</strong> di menu Hasil Ujian, serta tab <strong>Rekap Remedial</strong> di menu Statistik.
+                </p>
+              </div>
+            </div>
+
+            {settings.fitur_remedial_aktif === 'true' && (
+              <Link
+                href="/adminremedial"
+                className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-95"
+              >
+                <Sparkles size={14} />
+                <span>Buka /adminremedial</span>
+              </Link>
+            )}
+          </div>
+        </div>
+
         <button 
           onClick={simpanPengaturan}
           className="w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-4 rounded-lg shadow-lg text-lg flex justify-center items-center gap-2 mt-6 transition-transform active:scale-95"
@@ -983,6 +1050,72 @@ export default function PengaturanPage() {
           <Save size={24} /> SIMPAN PENGATURAN
         </button>
       </div>
+
+      {/* Pop-up Modal Penjelasan Fitur Remedial (Tombol Info i) */}
+      {showRemedialInfoModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-200">
+            <div className="p-4 md:p-5 border-b border-emerald-100 flex items-center justify-between bg-gradient-to-r from-emerald-50 to-teal-50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+                  <Sparkles size={18} />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-emerald-950">Panduan Fitur Remedial Interaktif</h3>
+                  <p className="text-xs text-emerald-700 font-medium">Penjelasan alur siswa, kontrol guru, AI pembuat soal, dan integrasi nilai</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRemedialInfoModal(false)}
+                className="text-slate-400 hover:text-slate-700 hover:bg-white/70 p-1.5 rounded-lg transition cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-4 md:p-6 overflow-y-auto space-y-3 custom-scrollbar text-xs text-slate-700 leading-relaxed">
+              <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                <p className="font-extrabold text-indigo-900 text-sm mb-1">1. Halaman Kontrol Guru (/adminremedial)</p>
+                <ul className="list-disc ml-4 space-y-1">
+                  <li>Atur cara login siswa di <strong>/remedial</strong>: <strong>Dropdown Kelas → Nama</strong> atau <strong>Username &amp; Password</strong>, serta pilih kelas mana saja yang diizinkan masuk.</li>
+                  <li>Tulis pengumuman ruang tunggu, pilih paket ujian yang dibuka, lalu klik <strong>START BUKA NILAI</strong> untuk memicu hitungan mundur <strong>10 detik serentak</strong> di layar seluruh siswa.</li>
+                  <li>Pilih mode soal remedial: <strong>Ulangi Soal Salah Asli</strong> atau <strong>Soal Baru Mirip Ujian Utama (Dibantu AI)</strong> dengan pilihan nomor soal dan tingkat kesulitan (<strong>Mudah, Sedang, HOTS, atau Campur</strong>).</li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                <p className="font-extrabold text-amber-900 text-sm mb-1">2. Halaman Siswa (/remedial)</p>
+                <ul className="list-disc ml-4 space-y-1">
+                  <li>Siswa login → melihat pengumuman → begitu guru klik Start, tampil <strong>hitungan mundur 10 detik + animasi konfeti</strong> pembukaan nilai ujian.</li>
+                  <li>Siswa yang <strong>remedial (&lt; KKM)</strong> mengerjakan paket remedial sesuai pengaturan guru. Siswa yang <strong>sudah tuntas (≥ KKM)</strong> tetap mengerjakan soal yang jawabannya salah di ujian sebelumnya sebagai perbaikan konsep (nilai aslinya tetap aman &amp; tidak turun).</li>
+                  <li>Setelah semua soal dijawab, siswa langsung mendapat <strong>Review Soal Ujian Sebelumnya</strong> dan <strong>Review Remedial</strong> lengkap beserta kunci &amp; pembahasan.</li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <p className="font-extrabold text-emerald-900 text-sm mb-1">3. Integrasi ke Hasil Ujian &amp; Statistik (Nilai Mentok KKM)</p>
+                <ul className="list-disc ml-4 space-y-1">
+                  <li>Nilai hasil remedial siswa yang sebelumnya di bawah KKM otomatis <strong>dinaikkan maksimal sampai batas KKM saja</strong> (tidak pernah melebihi KKM dan tidak pernah menurunkan nilai awal).</li>
+                  <li>Di menu <strong>Hasil Ujian</strong>, kolom <strong>Nilai Remedial</strong> otomatis muncul di samping Nilai Akhir (termasuk saat ekspor Excel &amp; Cetak PDF).</li>
+                  <li>Di menu <strong>Statistik</strong>, muncul tab tambahan <strong>Rekap Remedial</strong> berisi kolom <em>No, Nama, Kelas, Nilai Ujian Utama, Nilai Remedial</em>, dan unduh Excel.</li>
+                  <li>Jika ceklis ini <strong>dimatikan</strong>, seluruh menu dan kolom remedial kembali disembunyikan sehingga tampilan tetap standar.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowRemedialInfoModal(false)}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-5 py-2 rounded-lg transition cursor-pointer"
+              >
+                Mengerti &amp; Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pop-up Modal Panduan & Penjelasan Mode Proteksi Layar */}
       {showPanduanModal && (

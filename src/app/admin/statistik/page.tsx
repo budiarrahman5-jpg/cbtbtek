@@ -18,6 +18,12 @@ import {
   type PaketMetaMap,
 } from '@/lib/paket-meta';
 import {
+  computeNilaiRemedialAkhir,
+  fetchFiturRemedialAktif,
+  fetchRemedialResultsMap,
+  type RemedialStudentResult,
+} from '@/lib/remedial';
+import {
   TrendingUp,
   Users,
   CheckCircle2,
@@ -40,7 +46,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 
-type MainMode = 'per_paket' | 'lintas_paket';
+type MainMode = 'per_paket' | 'lintas_paket' | 'rekap_remedial';
 type DetailTab = 'belum' | 'remedial' | 'ranking' | 'evaluasi';
 type MatrixSortBy = 'nama' | 'rata_rata' | 'lolos_kkm';
 
@@ -67,6 +73,8 @@ export default function StatistikPage() {
   const [selectedPaket, setSelectedPaket] = useState('');
   const [kkm, setKkm] = useState(75);
   const [isWaliScope, setIsWaliScope] = useState(false);
+  const [isRemedialEnabled, setIsRemedialEnabled] = useState(false);
+  const [remedialResultsMap, setRemedialResultsMap] = useState<Record<string, RemedialStudentResult>>({});
 
   const [isInitLoading, setIsInitLoading] = useState(true);
   const [isLoadingKelasData, setIsLoadingKelasData] = useState(false);
@@ -115,11 +123,13 @@ export default function StatistikPage() {
       const { isWaliKelas } = getWaliKelasInfo();
       setIsWaliScope(isWaliKelas);
 
-      const [{ data: pData }, { data: kData }, { data: pengData }, metaRes] = await Promise.all([
+      const [{ data: pData }, { data: kData }, { data: pengData }, metaRes, remAktif, remMap] = await Promise.all([
         supabase.from('paket').select('*').order('created_at', { ascending: false }),
         supabase.from('kelas').select('*').order('nama_kelas', { ascending: true }),
         supabase.from('pengaturan').select('nilai').eq('kunci', 'nilai_kkm').maybeSingle(),
         fetchPaketMetaAndJenis(),
+        fetchFiturRemedialAktif(),
+        fetchRemedialResultsMap(),
       ]);
 
       const cleanPaket = filterDemoData(pData, 'paket') || [];
@@ -129,6 +139,11 @@ export default function StatistikPage() {
       setKelasList(cleanKelas);
       setJenisUjianList(metaRes.jenisList);
       setPaketMetaMap(metaRes.metaMap);
+      setIsRemedialEnabled(remAktif);
+      setRemedialResultsMap(remMap);
+      if (!remAktif) {
+        setMainMode((prev) => (prev === 'rekap_remedial' ? 'per_paket' : prev));
+      }
 
       setSelectedKelas((prev) => {
         if (isWaliKelas && cleanKelas.length === 1) return cleanKelas[0].id;
@@ -220,9 +235,13 @@ export default function StatistikPage() {
     }
   };
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     if (selectedKelas) {
       fetchDataKelas(selectedKelas);
+    }
+    if (isRemedialEnabled) {
+      const remMap = await fetchRemedialResultsMap();
+      setRemedialResultsMap(remMap);
     }
   };
 
@@ -1521,8 +1540,219 @@ export default function StatistikPage() {
     });
   };
 
+  // Data Mode 3: Rekap Remedial (No, Nama, Kelas, Nilai Ujian Utama, Nilai Remedial)
+  const rekapRemedialRows = useMemo(() => {
+    if (!selectedKelas || !selectedPaket) return [];
+    const namaKelas = currentKelasObj?.nama_kelas || '-';
+    return siswaKelas.map((s) => {
+      const h = kelasHasilMap[s.id]?.[selectedPaket] || null;
+      const nilaiUtama = h ? roundBobot(h.skor_akhir ?? 0, 2) : null;
+      const remRec = remedialResultsMap[`${selectedPaket}::${s.id}`] || null;
+
+      let nilaiRemedial: number | null = null;
+      let statusLabel = 'Belum Ujian';
+      let statusType: 'belum' | 'tuntas_utama' | 'tuntas_remedial' | 'masih_kurang' | 'perlu_remedial' = 'belum';
+
+      if (nilaiUtama !== null) {
+        if (nilaiUtama >= kkm) {
+          statusLabel = remRec ? 'Tuntas Utama (+ Perbaikan)' : 'Tuntas (Ujian Utama)';
+          statusType = 'tuntas_utama';
+        } else if (remRec) {
+          nilaiRemedial = computeNilaiRemedialAkhir(nilaiUtama, remRec.skor_remedial_mentah, kkm);
+          if (nilaiRemedial >= kkm) {
+            statusLabel = 'Tuntas via Remedial';
+            statusType = 'tuntas_remedial';
+          } else {
+            statusLabel = 'Sudah Remedial (< KKM)';
+            statusType = 'masih_kurang';
+          }
+        } else {
+          statusLabel = 'Perlu Remedial';
+          statusType = 'perlu_remedial';
+        }
+      }
+
+      return {
+        id: s.id,
+        nama: s.nama || '-',
+        kelasNama: namaKelas,
+        nilaiUtama,
+        nilaiRemedial,
+        skorMentahRemedial: remRec ? remRec.skor_remedial_mentah : null,
+        statusLabel,
+        statusType,
+      };
+    });
+  }, [siswaKelas, kelasHasilMap, selectedKelas, selectedPaket, currentKelasObj, remedialResultsMap, kkm]);
+
+  const handleDownloadExcelRekapRemedial = () => {
+    if (!selectedKelas || !selectedPaket || rekapRemedialRows.length === 0) {
+      alert('Pilih Kelas dan Paket Ujian yang memiliki data siswa terlebih dahulu.');
+      return;
+    }
+
+    const namaKelas = currentKelasObj?.nama_kelas || 'Kelas';
+    const namaPaket = currentPaketObj?.nama_paket || 'Paket';
+    const totalCols = 6; // No, Nama, Kelas, Nilai Ujian Utama, Nilai Remedial, Status
+    const kkmCellRef = '$E$2';
+
+    const aoa: StyledCell[][] = [];
+    const rows: Array<{ hpt: number }> = [];
+    const merges: MergeRange[] = [];
+    const conditionalFormats: ConditionalFormatRule[] = [];
+
+    aoa.push([
+      cell(`REKAP NILAI UJIAN UTAMA & NILAI REMEDIAL - KELAS ${namaKelas}`, {
+        bold: true, sz: 11, color: '0F172A', align: 'center',
+      }),
+      cell(''), cell(''), cell(''), cell(''), cell(''),
+    ]);
+    merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } });
+    rows.push({ hpt: 18 });
+
+    aoa.push([
+      cell(`Paket: ${namaPaket}  |  Kelas: ${namaKelas}  |  Nilai Remedial naik maksimal sampai KKM`, {
+        sz: 8.5, color: '475569', align: 'left',
+      }),
+      cell(''), cell(''),
+      cell('KKM:', { bold: true, sz: 8.5, color: '312E81', bg: 'EEF2FF', align: 'right', border: thinBorder }),
+      cell(kkm, { t: 'n', bold: true, sz: 9, color: '92400E', bg: 'FEF3C7', align: 'center', border: thinBorder }),
+      cell('(Edit KKM)', { italic: true, sz: 7.5, color: '64748B', align: 'left' }),
+    ]);
+    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 2 } });
+    rows.push({ hpt: 15.5 });
+
+    aoa.push([
+      cell('No', { bold: true, sz: 9, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
+      cell('Nama Siswa', { bold: true, sz: 9, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
+      cell('Kelas', { bold: true, sz: 9, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
+      cell('Nilai Ujian Utama', { bold: true, sz: 9, color: 'FFFFFF', bg: '312E81', border: headerBorder }),
+      cell('Nilai Remedial', { bold: true, sz: 9, color: 'ECFDF5', bg: '064E3B', border: headerBorder }),
+      cell('Status', { bold: true, sz: 9, color: 'FFFFFF', bg: '1E1B4B', border: headerBorder }),
+    ]);
+    rows.push({ hpt: 17 });
+
+    const firstRow = aoa.length + 1;
+    rekapRemedialRows.forEach((r, idx) => {
+      aoa.push([
+        cell(idx + 1, { t: 'n', bold: true, bg: 'F8FAFC', border: thinBorder }),
+        cell(r.nama, { bold: true, align: 'left', border: thinBorder }),
+        cell(r.kelasNama, { border: thinBorder }),
+        r.nilaiUtama !== null
+          ? cell(r.nilaiUtama, {
+              t: 'n',
+              bold: true,
+              color: r.nilaiUtama >= kkm ? '065F46' : '9F1239',
+              bg: r.nilaiUtama >= kkm ? 'DCFCE7' : 'FFE4E6',
+              border: thinBorder,
+            })
+          : cell('-', { color: '94A3B8', bg: 'F8FAFC', border: thinBorder }),
+        r.nilaiRemedial !== null
+          ? cell(r.nilaiRemedial, {
+              t: 'n',
+              bold: true,
+              color: r.nilaiRemedial >= kkm ? '065F46' : '92400E',
+              bg: r.nilaiRemedial >= kkm ? 'BBF7D0' : 'FEF3C7',
+              border: thinBorder,
+            })
+          : cell('-', { color: '94A3B8', bg: 'F8FAFC', border: thinBorder }),
+        cell(r.statusLabel, {
+          bold: true,
+          sz: 8.5,
+          color:
+            r.statusType === 'tuntas_utama' || r.statusType === 'tuntas_remedial'
+              ? '065F46'
+              : r.statusType === 'perlu_remedial' || r.statusType === 'masih_kurang'
+                ? '9F1239'
+                : '64748B',
+          bg:
+            r.statusType === 'tuntas_utama' || r.statusType === 'tuntas_remedial'
+              ? 'ECFDF5'
+              : r.statusType === 'perlu_remedial' || r.statusType === 'masih_kurang'
+                ? 'FFF1F2'
+                : 'F8FAFC',
+          border: thinBorder,
+        }),
+      ]);
+      rows.push({ hpt: 15 });
+    });
+
+    const lastRow = firstRow + rekapRemedialRows.length - 1;
+    const validUtama = rekapRemedialRows.map((r) => r.nilaiUtama).filter((v): v is number => v !== null);
+    const validRem = rekapRemedialRows.map((r) => r.nilaiRemedial).filter((v): v is number => v !== null);
+    const avgUtama = validUtama.length > 0 ? roundBobot(validUtama.reduce((a, b) => a + b, 0) / validUtama.length, 2) : '-';
+    const avgRem = validRem.length > 0 ? roundBobot(validRem.reduce((a, b) => a + b, 0) / validRem.length, 2) : '-';
+
+    aoa.push([
+      cell('', { bg: 'E2E8F0', border: thinBorder }),
+      cell('RATA-RATA KELAS', { bold: true, align: 'left', color: '0F172A', bg: 'E2E8F0', border: thinBorder }),
+      cell('', { bg: 'E2E8F0', border: thinBorder }),
+      cell(avgUtama, {
+        t: typeof avgUtama === 'number' ? 'n' : 's',
+        f: `IF(COUNT(D${firstRow}:D${lastRow})=0,"-",ROUND(AVERAGE(D${firstRow}:D${lastRow}),2))`,
+        bold: true,
+        color: '0F172A',
+        bg: 'E2E8F0',
+        border: thinBorder,
+      }),
+      cell(avgRem, {
+        t: typeof avgRem === 'number' ? 'n' : 's',
+        f: `IF(COUNT(E${firstRow}:E${lastRow})=0,"-",ROUND(AVERAGE(E${firstRow}:E${lastRow}),2))`,
+        bold: true,
+        color: '064E3B',
+        bg: 'E2E8F0',
+        border: thinBorder,
+      }),
+      cell(`${validRem.length} siswa sudah remedial`, {
+        bold: true, sz: 8.5, color: '0F172A', bg: 'E2E8F0', border: thinBorder,
+      }),
+    ]);
+    rows.push({ hpt: 16 });
+
+    conditionalFormats.push(
+      {
+        sqref: `D${firstRow}:E${lastRow}`,
+        formula: `AND(ISNUMBER(D${firstRow}),D${firstRow}>=${kkmCellRef})`,
+        bg: 'DCFCE7',
+        color: '065F46',
+        bold: true,
+      },
+      {
+        sqref: `D${firstRow}:E${lastRow}`,
+        formula: `AND(ISNUMBER(D${firstRow}),D${firstRow}<${kkmCellRef})`,
+        bg: 'FFE4E6',
+        color: '9F1239',
+        bold: true,
+      }
+    );
+
+    const maxNama = rekapRemedialRows.reduce((m, r) => Math.max(m, r.nama.length), 14);
+    const cols = [
+      { wch: 4.2 },
+      { wch: Math.min(30, Math.max(16, Math.ceil(maxNama * 0.85) + 2)) },
+      { wch: Math.max(8, namaKelas.length + 2) },
+      { wch: 15 },
+      { wch: 14 },
+      { wch: 24 },
+    ];
+
+    const safeFile = `Rekap_Remedial_${namaKelas}_${namaPaket}.xlsx`.replace(/[\\/:*?"<>|\s]+/g, '_');
+    downloadStyledXlsx(safeFile, {
+      sheetName: 'Rekap Remedial',
+      aoa,
+      cols,
+      rows,
+      merges,
+      conditionalFormats,
+      landscape: false,
+    });
+  };
+
   // Filtered rows untuk pencarian di sub-tab
   const qSearch = searchSiswa.trim().toLowerCase();
+  const filteredRekapRemedialRows = rekapRemedialRows.filter(
+    (r) => !qSearch || r.nama.toLowerCase().includes(qSearch)
+  );
   const filteredBelum = mode1Stats.belumUjian.filter(
     (s) => !qSearch || s.nama?.toLowerCase().includes(qSearch) || s.username?.toLowerCase().includes(qSearch)
   );
@@ -1615,6 +1845,21 @@ export default function StatistikPage() {
                 <FileSpreadsheet size={14} />
                 <span>Rekap Semua Mapel (1 Kelas)</span>
               </button>
+              {isRemedialEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setMainMode('rekap_remedial')}
+                  className={clsx(
+                    'px-3 py-2 rounded-lg text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer',
+                    mainMode === 'rekap_remedial'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-emerald-700 hover:text-emerald-900'
+                  )}
+                >
+                  <Sparkles size={14} />
+                  <span>Rekap Remedial</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1622,7 +1867,7 @@ export default function StatistikPage() {
         {/* Baris Filter Wajib Berdasarkan Kelas & Paket */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
           {/* Pilih Kelas */}
-          <div className={clsx(mainMode === 'per_paket' ? 'md:col-span-4' : 'md:col-span-3')}>
+          <div className={clsx(mainMode !== 'lintas_paket' ? 'md:col-span-4' : 'md:col-span-3')}>
             <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
               1. Pilih Kelas <span className="text-rose-500">*</span>
             </label>
@@ -1642,8 +1887,8 @@ export default function StatistikPage() {
             </select>
           </div>
 
-          {/* Pilih Paket (Mode 1) atau Filter Matriks (Mode 2) */}
-          {mainMode === 'per_paket' ? (
+          {/* Pilih Paket (Mode 1 & Mode 3 Rekap Remedial) atau Filter Matriks (Mode 2) */}
+          {mainMode !== 'lintas_paket' ? (
             <div className="md:col-span-6">
               <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
                 2. Pilih Paket Ujian <span className="text-rose-500">*</span>
@@ -2845,6 +3090,158 @@ export default function StatistikPage() {
                   </table>
                 </div>
               )}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ================= MODE 3: REKAP REMEDIAL (HANYA AKTIF JIKA CEKLIS PENGATURAN ON) ================= */}
+      {isRemedialEnabled && mainMode === 'rekap_remedial' && (
+        <>
+          {!selectedKelas || !selectedPaket ? (
+            <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 p-14 text-center">
+              <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <Sparkles size={34} />
+              </div>
+              <h3 className="text-lg font-extrabold text-slate-800">
+                Pilih Kelas dan Paket Ujian untuk Rekap Remedial
+              </h3>
+              <p className="text-sm text-slate-500 max-w-md mx-auto mt-1.5 leading-relaxed">
+                Menampilkan tabel lengkap perbandingan <strong>Nilai Ujian Utama</strong> dan <strong>Nilai Remedial (mentok maksimal KKM {kkm})</strong> untuk seluruh siswa di kelas terpilih.
+              </p>
+            </div>
+          ) : isLoadingKelasData ? (
+            <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 p-16 text-center">
+              <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+              <p className="font-bold text-slate-500 animate-pulse">
+                Menyusun rekap nilai ujian utama &amp; nilai remedial...
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/40 border border-slate-100 overflow-hidden">
+              <div className="p-4 md:p-5 border-b border-slate-200 bg-emerald-50/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                  <span className="bg-white border border-slate-200 px-3 py-1.5 rounded-xl text-slate-700">
+                    Kelas: <strong className="text-indigo-700">{currentKelasObj?.nama_kelas}</strong> ({rekapRemedialRows.length} Siswa)
+                  </span>
+                  <span className="bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl text-emerald-800">
+                    Tuntas Utama: <strong>{rekapRemedialRows.filter((r) => r.statusType === 'tuntas_utama').length}</strong>
+                  </span>
+                  <span className="bg-teal-100 border border-teal-200 px-3 py-1.5 rounded-xl text-teal-900">
+                    Tuntas via Remedial: <strong>{rekapRemedialRows.filter((r) => r.statusType === 'tuntas_remedial').length}</strong>
+                  </span>
+                  <span className="bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-xl text-rose-800">
+                    Belum Tuntas: <strong>{rekapRemedialRows.filter((r) => r.statusType === 'perlu_remedial' || r.statusType === 'masih_kurang').length}</strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-52">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Cari nama siswa..."
+                      value={searchSiswa}
+                      onChange={(e) => setSearchSiswa(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 text-xs font-semibold border border-slate-200 rounded-xl bg-white outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadExcelRekapRemedial}
+                    disabled={rekapRemedialRows.length === 0}
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+                  >
+                    <Download size={14} />
+                    <span>Unduh Excel Remedial (.xlsx)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                  <thead className="bg-indigo-900 text-white uppercase text-[11px] font-extrabold tracking-wider">
+                    <tr>
+                      <th className="p-3.5 w-12 text-center">No</th>
+                      <th className="p-3.5">Nama Siswa</th>
+                      <th className="p-3.5 text-center">Kelas</th>
+                      <th className="p-3.5 text-center">Nilai Ujian Utama</th>
+                      <th className="p-3.5 text-center bg-emerald-900">Nilai Remedial (Max KKM {kkm})</th>
+                      <th className="p-3.5 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRekapRemedialRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-10 text-center text-slate-400 font-semibold">
+                          Tidak ada data siswa yang sesuai pencarian.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRekapRemedialRows.map((r, idx) => (
+                        <tr key={r.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="p-3.5 text-center font-bold text-slate-500">{idx + 1}</td>
+                          <td className="p-3.5 font-extrabold text-slate-800">{r.nama}</td>
+                          <td className="p-3.5 text-center font-bold text-indigo-700">{r.kelasNama}</td>
+                          <td className="p-3.5 text-center">
+                            {r.nilaiUtama !== null ? (
+                              <span
+                                className={clsx(
+                                  'px-2.5 py-1 rounded-lg font-black',
+                                  r.nilaiUtama >= kkm
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                )}
+                              >
+                                {formatBobot(r.nilaiUtama)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-semibold">-</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-center bg-emerald-50/30">
+                            {r.nilaiRemedial !== null ? (
+                              <span
+                                className={clsx(
+                                  'px-2.5 py-1 rounded-lg font-black',
+                                  r.nilaiRemedial >= kkm
+                                    ? 'bg-emerald-200 text-emerald-950 border border-emerald-300'
+                                    : 'bg-amber-100 text-amber-800 border border-amber-300'
+                                )}
+                                title={
+                                  r.skorMentahRemedial !== null
+                                    ? `Skor mentah remedial: ${formatBobot(r.skorMentahRemedial)} (dibatasi maksimal KKM ${kkm})`
+                                    : undefined
+                                }
+                              >
+                                {formatBobot(r.nilaiRemedial)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-semibold">-</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span
+                              className={clsx(
+                                'px-2.5 py-1 rounded-full text-[11px] font-bold border',
+                                r.statusType === 'tuntas_utama'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : r.statusType === 'tuntas_remedial'
+                                    ? 'bg-teal-100 text-teal-800 border-teal-300'
+                                    : r.statusType === 'perlu_remedial' || r.statusType === 'masih_kurang'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200'
+                              )}
+                            >
+                              {r.statusLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </>
