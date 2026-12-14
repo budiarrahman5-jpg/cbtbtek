@@ -491,7 +491,8 @@ export default function HasilUjianPage() {
         isTuntasUtama: true,
       };
     }
-    const capped = computeNilaiRemedialAkhir(nilaiUtama, rec.skor_remedial_mentah, kkmVal);
+    const bestSource = Math.max(rec.skor_remedial_mentah ?? 0, rec.nilai_remedial_akhir ?? 0);
+    const capped = computeNilaiRemedialAkhir(nilaiUtama, bestSource, kkmVal);
     return {
       record: rec,
       nilaiTampil: capped,

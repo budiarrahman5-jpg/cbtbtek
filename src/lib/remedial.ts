@@ -16,11 +16,13 @@ export type RemedialLoginMode = 'dropdown' | 'credentials';
 export type RemedialPaketMode = 'salah_asli' | 'ai_mirip';
 export type RemedialAiScope = 'all_selected' | 'wrong_only';
 export type RemedialDifficulty = 'mudah' | 'sedang' | 'hots' | 'campur';
+export type RemedialAiQuestionType = 'auto' | 'pg' | 'essay' | 'campur_pg_essay';
 
 export interface RemedialPaketSetting {
   mode: RemedialPaketMode;
   ai_scope: RemedialAiScope;
   ai_difficulty: RemedialDifficulty;
+  ai_question_type: RemedialAiQuestionType;
   selected_numbers: number[]; // Nomor urut soal (1-based) yang dipilih guru
 }
 
@@ -29,6 +31,8 @@ export interface RemedialConfig {
   allowed_kelas_ids: string[]; // Kosong = Semua Kelas
   active_paket_ids: string[];
   kkm: number;
+  /** Batas maksimal kesempatan remedial: 1 = 1x saja, 2 = 2x, 3 = 3x, 0 = tanpa batas sampai mencapai KKM */
+  max_attempts: number;
   announcement_title: string;
   announcement_body: string;
   event_status: 'waiting' | 'started';
@@ -54,6 +58,22 @@ export interface RemedialAiSoalItem {
   pembahasan?: string;
 }
 
+export interface RemedialAttemptEntry {
+  attempt: number;
+  jumlah_soal: number;
+  jumlah_benar: number;
+  skor_mentah: number;
+  nilai_akhir: number;
+  completed_at: string;
+}
+
+export interface RemedialEssayGradeItem {
+  skor: number;
+  bobot: number;
+  is_benar: boolean;
+  feedback: string;
+}
+
 export interface RemedialStudentResult {
   user_id: string;
   nama: string;
@@ -66,10 +86,13 @@ export interface RemedialStudentResult {
   mode_dikerjakan: 'salah_asli' | 'ai_mirip' | 'pengayaan_salah' | 'sempurna';
   soal_dikerjakan: RemedialAiSoalItem[];
   jawaban_remedial: Record<string, any>;
+  essay_grades?: Record<string, RemedialEssayGradeItem>;
   jumlah_soal_remedial: number;
   jumlah_benar_remedial: number;
   skor_remedial_mentah: number;
   nilai_remedial_akhir: number;
+  attempt_count?: number;
+  attempt_history?: RemedialAttemptEntry[];
   completed_at: string;
 }
 
@@ -87,6 +110,7 @@ export const DEFAULT_PAKET_SETTING: RemedialPaketSetting = {
   mode: 'salah_asli',
   ai_scope: 'wrong_only',
   ai_difficulty: 'sedang',
+  ai_question_type: 'auto',
   selected_numbers: [],
 };
 
@@ -95,6 +119,7 @@ export const DEFAULT_REMEDIAL_CONFIG: RemedialConfig = {
   allowed_kelas_ids: [],
   active_paket_ids: [],
   kkm: 75,
+  max_attempts: 1,
   announcement_title: 'Pengumuman Hasil Ujian & Sesi Remedial',
   announcement_body:
     'Selamat datang! Tetap tenang di tempat duduk masing-masing dan tunggu aba-aba dari Guru/Pengawas. Setelah tombol Start ditekan, nilai ujian akan terbuka secara serentak setelah hitungan mundur 10 detik!',
@@ -155,6 +180,10 @@ export async function fetchRemedialConfig(): Promise<RemedialConfig> {
       ...DEFAULT_REMEDIAL_CONFIG,
       kkm: defaultKkm,
       ...parsedCfg,
+      max_attempts:
+        typeof parsedCfg.max_attempts === 'number' && parsedCfg.max_attempts >= 0
+          ? Math.floor(parsedCfg.max_attempts)
+          : 1,
       allowed_kelas_ids: Array.isArray(parsedCfg.allowed_kelas_ids)
         ? parsedCfg.allowed_kelas_ids
         : [],

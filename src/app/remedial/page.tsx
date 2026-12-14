@@ -24,7 +24,9 @@ import {
   saveRemedialStudentResult,
   updateRemedialPresence,
   type RemedialAiSoalItem,
+  type RemedialAttemptEntry,
   type RemedialConfig,
+  type RemedialEssayGradeItem,
   type RemedialStudentResult,
 } from '@/lib/remedial';
 import {
@@ -582,6 +584,36 @@ export default function RemedialStudentPage() {
 
   const activeBundle = bundles.find((b) => b.paket.id === activeBundlePaketId) || null;
 
+  const canStudentRetry = (b: PaketBundle): boolean => {
+    if (!b.savedResult) return false;
+    // Hanya siswa remedial (< KKM) yang nilai akhirnya masih < KKM yang bisa mengulang
+    if (b.nilaiUtama >= config.kkm) return false;
+    if (b.savedResult.nilai_remedial_akhir >= config.kkm) return false;
+    if (b.remedialItemsToWork.length === 0) return false;
+    const maxAtt = config.max_attempts ?? 1;
+    const used = b.savedResult.attempt_count || 1;
+    if (maxAtt === 0) return true; // Tanpa batas sampai mencapai KKM
+    return used < maxAtt;
+  };
+
+  const handleRetryRemedial = (bundle: PaketBundle) => {
+    setActiveBundlePaketId(bundle.paket.id);
+    setAnswers({});
+    setCurrentQIdx(0);
+    setStage('working');
+    if (student) {
+      updateRemedialPresence({
+        user_id: student.id,
+        nama: student.nama,
+        kelas_id: student.kelas_id || '',
+        kelas_nama: student.kelas?.nama_kelas || '-',
+        stage: 'working',
+        paket_id: bundle.paket.id,
+        updated_at: Date.now(),
+      });
+    }
+  };
+
   const handleStartWorkingBundle = async (bundle: PaketBundle) => {
     setActiveBundlePaketId(bundle.paket.id);
 
@@ -673,6 +705,36 @@ export default function RemedialStudentPage() {
 
     setIsSavingRemedial(true);
     try {
+      // Jika ada soal Essay, koreksi otomatis terlebih dahulu lewat API AI
+      const essayQuestions = soalToWork.filter((q) => q.tipe === 'Essay');
+      let essayGrades: Record<string, RemedialEssayGradeItem> = {};
+
+      if (essayQuestions.length > 0) {
+        try {
+          const gradeRes = await fetch('/api/gemini/grade-remedial-essay', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              items: essayQuestions.map((q) => ({
+                id: q.id,
+                pertanyaan: q.pertanyaan,
+                kunci: q.kunci,
+                jawaban: String(answers[q.id] || ''),
+                bobot: q.bobot > 0 ? q.bobot : 1,
+              })),
+            }),
+          });
+          if (gradeRes.ok) {
+            const gradeData = await gradeRes.json();
+            if (gradeData?.grades && typeof gradeData.grades === 'object') {
+              essayGrades = gradeData.grades;
+            }
+          }
+        } catch (gradeErr) {
+          console.warn('Gagal memanggil auto-koreksi Essay AI, pakai fallback:', gradeErr);
+        }
+      }
+
       let totalBobot = 0;
       let totalBenarBobot = 0;
       let countBenar = 0;
@@ -680,13 +742,57 @@ export default function RemedialStudentPage() {
       soalToWork.forEach((q) => {
         const b = q.bobot > 0 ? q.bobot : 1;
         totalBobot += b;
-        const sc = hitungSkorSatuSoal(q, answers[q.id]);
-        totalBenarBobot += sc;
-        if (sc >= b - 0.001) countBenar++;
+        if (q.tipe === 'Essay') {
+          const eg = essayGrades[q.id];
+          const sc = eg ? eg.skor : 0;
+          totalBenarBobot += sc;
+          if (eg?.is_benar || sc >= b * 0.7) countBenar++;
+        } else {
+          const sc = hitungSkorSatuSoal(q, answers[q.id]);
+          totalBenarBobot += sc;
+          if (sc >= b - 0.001) countBenar++;
+        }
       });
 
       const skorMentah = totalBobot > 0 ? roundBobot((totalBenarBobot / totalBobot) * 100, 2) : 0;
-      const nilaiAkhir = computeNilaiRemedialAkhir(activeBundle.nilaiUtama, skorMentah, config.kkm);
+      const nilaiAkhirAttemptIni = computeNilaiRemedialAkhir(
+        activeBundle.nilaiUtama,
+        skorMentah,
+        config.kkm
+      );
+
+      // Catat jumlah percobaan & pertahankan nilai terbaik (tidak pernah turun saat mengulang)
+      const prevRes = activeBundle.savedResult;
+      const nextAttemptCount = (prevRes?.attempt_count || 0) + 1;
+      const bestNilaiAkhir = prevRes
+        ? roundBobot(Math.max(prevRes.nilai_remedial_akhir, nilaiAkhirAttemptIni), 2)
+        : nilaiAkhirAttemptIni;
+      const completedAtIso = new Date().toISOString();
+      const prevHistory: RemedialAttemptEntry[] = Array.isArray(prevRes?.attempt_history)
+        ? prevRes.attempt_history
+        : prevRes
+          ? [
+              {
+                attempt: 1,
+                jumlah_soal: prevRes.jumlah_soal_remedial,
+                jumlah_benar: prevRes.jumlah_benar_remedial,
+                skor_mentah: prevRes.skor_remedial_mentah,
+                nilai_akhir: prevRes.nilai_remedial_akhir,
+                completed_at: prevRes.completed_at,
+              },
+            ]
+          : [];
+      const nextHistory: RemedialAttemptEntry[] = [
+        ...prevHistory,
+        {
+          attempt: nextAttemptCount,
+          jumlah_soal: soalToWork.length,
+          jumlah_benar: countBenar,
+          skor_mentah: skorMentah,
+          nilai_akhir: nilaiAkhirAttemptIni,
+          completed_at: completedAtIso,
+        },
+      ];
 
       const resultPayload: RemedialStudentResult = {
         user_id: student.id,
@@ -700,11 +806,14 @@ export default function RemedialStudentPage() {
         mode_dikerjakan: activeBundle.modeToWork,
         soal_dikerjakan: soalToWork,
         jawaban_remedial: answers,
+        essay_grades: essayGrades,
         jumlah_soal_remedial: soalToWork.length,
         jumlah_benar_remedial: countBenar,
         skor_remedial_mentah: skorMentah,
-        nilai_remedial_akhir: nilaiAkhir,
-        completed_at: new Date().toISOString(),
+        nilai_remedial_akhir: bestNilaiAkhir,
+        attempt_count: nextAttemptCount,
+        attempt_history: nextHistory,
+        completed_at: completedAtIso,
       };
 
       const { error } = await saveRemedialStudentResult(resultPayload);
@@ -1173,20 +1282,38 @@ export default function RemedialStudentPage() {
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 text-emerald-700 font-extrabold text-sm">
                             <CheckCircle2 size={18} />
-                            <span>Kamu sudah menyelesaikan sesi remedial/perbaikan paket ini!</span>
+                            <span>
+                              {b.savedResult!.nilai_remedial_akhir >= config.kkm
+                                ? 'Selamat! Nilai remedialmu sudah mencapai KKM!'
+                                : `Percobaan ke-${b.savedResult!.attempt_count || 1} selesai — Nilai Remedial: ${formatBobot(b.savedResult!.nilai_remedial_akhir)} (belum mencapai KKM ${config.kkm})`}
+                            </span>
                           </div>
                           <p className="text-xs text-slate-500">
-                            Skor remedial: <strong>{formatBobot(b.savedResult!.skor_remedial_mentah)}</strong> ({b.savedResult!.jumlah_benar_remedial}/{b.savedResult!.jumlah_soal_remedial} benar). Klik tombol di samping untuk membuka Review Lengkap.
+                            Skor remedial terakhir: <strong>{formatBobot(b.savedResult!.skor_remedial_mentah)}</strong> ({b.savedResult!.jumlah_benar_remedial}/{b.savedResult!.jumlah_soal_remedial} benar) • Percobaan: <strong>{b.savedResult!.attempt_count || 1}{config.max_attempts > 0 ? `/${config.max_attempts}x` : 'x (Sampai KKM)'}</strong>.
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleStartWorkingBundle(b)}
-                          className="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-3 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition active:scale-95 cursor-pointer"
-                        >
-                          <BookOpen size={16} />
-                          <span>Buka Review Ujian &amp; Remedial</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {canStudentRetry(b) && (
+                            <button
+                              type="button"
+                              onClick={() => handleRetryRemedial(b)}
+                              className="bg-amber-500 hover:bg-amber-600 text-white px-4 py-3 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition active:scale-95 cursor-pointer"
+                            >
+                              <RefreshCw size={15} />
+                              <span>
+                                Coba Lagi (Ke-{(b.savedResult!.attempt_count || 1) + 1})
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleStartWorkingBundle(b)}
+                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition active:scale-95 cursor-pointer"
+                          >
+                            <BookOpen size={16} />
+                            <span>Buka Review</span>
+                          </button>
+                        </div>
                       </>
                     ) : b.modeToWork === 'sempurna' ? (
                       <>
@@ -1544,7 +1671,13 @@ export default function RemedialStudentPage() {
                     className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
                     <CheckCircle2 size={16} />
-                    <span>{isSavingRemedial ? 'Menyimpan...' : 'Selesai & Buka Review'}</span>
+                    <span>
+                      {isSavingRemedial
+                        ? soalListWork.some((q) => q.tipe === 'Essay')
+                          ? 'AI Mengoreksi Essay...'
+                          : 'Menyimpan...'
+                        : 'Selesai & Buka Review'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1644,7 +1777,36 @@ export default function RemedialStudentPage() {
                 <p className="text-3xl font-black text-emerald-800 mt-1">
                   {formatBobot(savedRes.nilai_remedial_akhir)}
                 </p>
+                <p className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                  Percobaan ke-{savedRes.attempt_count || 1}
+                  {config.max_attempts > 0 ? ` dari ${config.max_attempts}` : ' (Sampai KKM)'}
+                </p>
               </div>
+            </div>
+          )}
+
+          {/* Banner Coba Remedial Lagi jika belum mencapai KKM & kesempatan masih ada */}
+          {savedRes && canStudentRetry(activeBundle) && (
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="font-extrabold text-sm text-amber-950">
+                  Nilai remedialmu ({formatBobot(savedRes.nilai_remedial_akhir)}) belum mencapai KKM {config.kkm}.
+                </p>
+                <p className="text-xs text-amber-900/90 mt-0.5">
+                  Pelajari hasil Review di bawah ini, lalu kamu masih memiliki kesempatan mengulang remedial!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleRetryRemedial(activeBundle)}
+                className="shrink-0 bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md transition active:scale-95 cursor-pointer"
+              >
+                <RefreshCw size={15} />
+                <span>
+                  Coba Remedial Lagi (Ke-{(savedRes.attempt_count || 1) + 1}
+                  {config.max_attempts > 0 ? `/${config.max_attempts}` : ''})
+                </span>
+              </button>
             </div>
           )}
 
@@ -1686,7 +1848,11 @@ export default function RemedialStudentPage() {
               ) : (
                 remedialQuestions.map((q, idx) => {
                   const ans = remedialAnswers[q.id];
-                  const isBenar = isSoalJawabanSempurna(q, ans);
+                  const essayGrade = q.tipe === 'Essay' ? savedRes?.essay_grades?.[q.id] : undefined;
+                  const isBenar =
+                    q.tipe === 'Essay'
+                      ? Boolean(essayGrade?.is_benar)
+                      : isSoalJawabanSempurna(q, ans);
                   return (
                     <div
                       key={q.id}
@@ -1701,8 +1867,13 @@ export default function RemedialStudentPage() {
                             Remedial #{idx + 1} (Acuan No. {q.source_no})
                           </span>
                           <span className="bg-slate-100 text-slate-600 text-[11px] font-bold px-2 py-0.5 rounded-lg">
-                            {q.kesulitan}
+                            {q.kesulitan} • {q.tipe}
                           </span>
+                          {essayGrade && (
+                            <span className="bg-indigo-100 text-indigo-800 text-[11px] font-black px-2.5 py-0.5 rounded-lg">
+                              Skor Essay AI: {formatBobot(essayGrade.skor)} / {formatBobot(essayGrade.bobot)}
+                            </span>
+                          )}
                         </div>
                         {isBenar ? (
                           <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
@@ -1767,6 +1938,12 @@ export default function RemedialStudentPage() {
                           Kunci Benar: {formatKeyText(q)}
                         </span>
                       </div>
+
+                      {essayGrade?.feedback && (
+                        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-950 leading-relaxed">
+                          <strong>🤖 Catatan Koreksi AI:</strong> {essayGrade.feedback}
+                        </div>
+                      )}
 
                       {q.pembahasan && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-950 leading-relaxed">

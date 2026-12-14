@@ -19,6 +19,7 @@ import {
   getRemedialPaketSetting,
   saveRemedialAiSoal,
   saveRemedialConfig,
+  type RemedialAiQuestionType,
   type RemedialAiScope,
   type RemedialAiSoalItem,
   type RemedialConfig,
@@ -83,6 +84,9 @@ export default function AdminRemedialPage() {
   const [regeneratingNo, setRegeneratingNo] = useState<number | null>(null);
   const [editingAiId, setEditingAiId] = useState<string | null>(null);
   const [isSavingAiBank, setIsSavingAiBank] = useState(false);
+  const [customEssayTopic, setCustomEssayTopic] = useState('');
+  const [customEssayCount, setCustomEssayCount] = useState(3);
+  const [isGeneratingCustomEssay, setIsGeneratingCustomEssay] = useState(false);
 
   // Tab 3: Pantau Live & Hasil Remedial
   const [presenceList, setPresenceList] = useState<RemedialPresenceItem[]>([]);
@@ -341,6 +345,7 @@ export default function AdminRemedialPage() {
     mode: RemedialPaketMode;
     ai_scope: RemedialAiScope;
     ai_difficulty: RemedialDifficulty;
+    ai_question_type: RemedialAiQuestionType;
     selected_numbers: number[];
   }>) => {
     if (!aiPaketId) return;
@@ -431,6 +436,7 @@ export default function AdminRemedialPage() {
           body: JSON.stringify({
             namaPaket: paketObj?.nama_paket || 'Paket Ujian',
             difficulty: currentAiPaketSetting.ai_difficulty,
+            questionType: currentAiPaketSetting.ai_question_type || 'auto',
             sourceQuestions: batch,
             provider: aiEngine,
           }),
@@ -485,6 +491,73 @@ export default function AdminRemedialPage() {
       setIsGeneratingAi(false);
       setRegeneratingNo(null);
       setAiProgressText('');
+    }
+  };
+
+  // Generate Soal Essay Baru berdasarkan topik bebas lewat AI
+  const handleGenerateCustomEssayAi = async () => {
+    if (!aiPaketId || !currentAiPaketSetting) return;
+    if (!customEssayTopic.trim()) {
+      alert('Masukkan topik atau materi untuk soal Essay yang ingin dibuat AI!');
+      return;
+    }
+
+    const paketObj = paketList.find((p) => p.id === aiPaketId);
+    const maxExistingNo = aiSoalList.reduce((m, item) => Math.max(m, item.source_no || 0), sourceSoalList.length);
+    const startNo = maxExistingNo + 1;
+
+    setIsGeneratingCustomEssay(true);
+    try {
+      const res = await fetch('/api/gemini/generate-remedial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          namaPaket: paketObj?.nama_paket || 'Paket Ujian',
+          difficulty: currentAiPaketSetting.ai_difficulty,
+          questionType: 'essay',
+          customEssayTopic: customEssayTopic.trim(),
+          customEssayCount,
+          startSourceNo: startNo,
+          provider: aiEngine,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (data.error === 'API_KEY_MISSING') {
+          alert('API Key AI (Groq / Gemini) belum diisi! Silakan isi di menu Pengaturan.');
+          return;
+        }
+        throw new Error(data.error || 'Gagal membuat soal Essay AI.');
+      }
+
+      const created: RemedialAiSoalItem[] = Array.isArray(data.questions) ? data.questions : [];
+      if (created.length === 0) throw new Error('AI tidak mengembalikan soal Essay.');
+
+      const merged = [...aiSoalList, ...created].sort((a, b) => a.source_no - b.source_no);
+      setAiSoalList(merged);
+      await saveRemedialAiSoal(aiPaketId, merged);
+
+      const nextNumbers = Array.from(new Set(merged.map((m) => m.source_no))).sort((a, b) => a - b);
+      const nextCfg: RemedialConfig = {
+        ...config,
+        paket_settings: {
+          ...config.paket_settings,
+          [aiPaketId]: {
+            ...currentAiPaketSetting,
+            mode: 'ai_mirip',
+            ai_scope: 'all_selected',
+            selected_numbers: nextNumbers,
+          },
+        },
+      };
+      await saveRemedialConfig(nextCfg);
+      setConfig(nextCfg);
+      setCustomEssayTopic('');
+      alert(`✅ Berhasil membuat & menyimpan ${created.length} soal Essay baru lewat AI! (Cakupan otomatis diatur agar siswa langsung menerima soal Essay tersebut).`);
+    } catch (err: any) {
+      alert('Gagal membuat soal Essay AI: ' + (err?.message || 'Terjadi kesalahan'));
+    } finally {
+      setIsGeneratingCustomEssay(false);
     }
   };
 
@@ -922,6 +995,46 @@ export default function AdminRemedialPage() {
                 </div>
               </div>
 
+              {/* Pengaturan Batas Kesempatan Remedial */}
+              <div className="bg-amber-50/60 p-4 rounded-xl border border-amber-200 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-amber-950">
+                      Batas Kesempatan Mengulang Remedial (Sampai Nilai KKM)
+                    </label>
+                    <p className="text-[11px] text-amber-900/80 mt-0.5">
+                      Jika percobaan pertama belum mencapai KKM {config.kkm}, siswa dapat mengulang sesuai batas ini. Jika sudah mencapai KKM, remedial otomatis selesai.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { val: 1, label: '1 Kali Saja' },
+                    { val: 2, label: 'Maks. 2 Kali' },
+                    { val: 3, label: 'Maks. 3 Kali' },
+                    { val: 5, label: 'Maks. 5 Kali' },
+                    { val: 0, label: '♾️ Sampai Mencapai KKM' },
+                  ].map((opt) => {
+                    const active = (config.max_attempts ?? 1) === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setConfig((prev) => ({ ...prev, max_attempts: opt.val }))}
+                        className={clsx(
+                          'px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 transition cursor-pointer',
+                          active
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Pilihan Kelas yang Aktif di /remedial */}
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1141,7 +1254,27 @@ export default function AdminRemedialPage() {
               {/* Panel Pengaturan & Generator Soal AI */}
               {aiPaketId && currentAiPaketSetting && currentAiPaketSetting.mode === 'ai_mirip' && (
                 <div className="bg-purple-50/50 border-2 border-purple-200 rounded-2xl p-5 space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <div>
+                      <label className="block text-[11px] font-extrabold uppercase tracking-wider text-purple-900 mb-1.5">
+                        Bentuk / Tipe Soal AI
+                      </label>
+                      <select
+                        value={currentAiPaketSetting.ai_question_type || 'auto'}
+                        onChange={(e) =>
+                          updateCurrentAiPaketSetting({
+                            ai_question_type: e.target.value as RemedialAiQuestionType,
+                          })
+                        }
+                        className="w-full border-2 border-purple-200 bg-white p-2.5 rounded-xl text-xs font-extrabold text-slate-800 outline-none focus:border-purple-600 cursor-pointer"
+                      >
+                        <option value="auto">🔄 Ikuti Tipe Asli (PG / BS / Essay)</option>
+                        <option value="pg">🔘 Semua Pilihan Ganda (PG)</option>
+                        <option value="essay">✍️ Semua Essay / Uraian (AI)</option>
+                        <option value="campur_pg_essay">🧩 Campur PG + Essay</option>
+                      </select>
+                    </div>
+
                     <div>
                       <label className="block text-[11px] font-extrabold uppercase tracking-wider text-purple-900 mb-1.5">
                         Tingkat Kesulitan Soal AI
@@ -1158,13 +1291,13 @@ export default function AdminRemedialPage() {
                         <option value="mudah">🟢 Mudah (Pemahaman Dasar / C1–C2)</option>
                         <option value="sedang">🟡 Sedang (Setara Ujian Utama / C3)</option>
                         <option value="hots">🔴 HOTS (Penalaran &amp; Analisis / C4–C6)</option>
-                        <option value="campur">🌈 Campur (Kombinasi Mudah + Sedang + HOTS)</option>
+                        <option value="campur">🌈 Campur (Mudah + Sedang + HOTS)</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-extrabold uppercase tracking-wider text-purple-900 mb-1.5">
-                        Nomor Soal yang Dikerjakan Siswa
+                        Nomor Soal Dikerjakan Siswa
                       </label>
                       <select
                         value={currentAiPaketSetting.ai_scope}
@@ -1175,8 +1308,8 @@ export default function AdminRemedialPage() {
                         }
                         className="w-full border-2 border-purple-200 bg-white p-2.5 rounded-xl text-xs font-extrabold text-slate-800 outline-none focus:border-purple-600 cursor-pointer"
                       >
-                        <option value="wrong_only">Hanya Nomor AI dari Soal yang Salah Dijawab Siswa</option>
-                        <option value="all_selected">Semua Nomor AI yang Dicentang Guru di Bawah</option>
+                        <option value="wrong_only">Hanya Nomor AI dari Soal Salah Siswa</option>
+                        <option value="all_selected">Semua Nomor AI yang Dicentang Guru</option>
                       </select>
                     </div>
 
@@ -1189,7 +1322,7 @@ export default function AdminRemedialPage() {
                         onChange={(e) => setAiEngine(e.target.value as 'auto' | 'groq' | 'gemini')}
                         className="w-full border-2 border-purple-200 bg-white p-2.5 rounded-xl text-xs font-extrabold text-slate-800 outline-none focus:border-purple-600 cursor-pointer"
                       >
-                        <option value="auto">⚡ Otomatis (Groq Kilat + Cadangan Gemini)</option>
+                        <option value="auto">⚡ Otomatis (Groq + Gemini)</option>
                         <option value="groq">🚀 Groq AI</option>
                         <option value="gemini">🌟 Google Gemini</option>
                       </select>
@@ -1300,6 +1433,56 @@ export default function AdminRemedialPage() {
                             : `Buat Semua (${sourceSoalList.length}) Soal Mirip dengan AI`}
                       </span>
                     </button>
+                  </div>
+
+                  {/* Panel Tambahan Khusus Buat Soal Essay Baru Berdasarkan Topik (AI) */}
+                  <div className="bg-white rounded-xl border-2 border-indigo-200 p-4 space-y-3">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                        <span>✍️ Tambah Soal Essay / Uraian Baru Lewat AI (Otomatis Dinilai AI)</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Ingin membuat soal Essay remedial baru di luar nomor ujian utama? Tulis materinya di bawah, AI akan membuatkan pertanyaan Essay + rubrik jawaban ideal dan otomatis mengoreksi jawaban siswa.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                      <div className="sm:col-span-7">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Topik / Materi Soal Essay
+                        </label>
+                        <input
+                          type="text"
+                          value={customEssayTopic}
+                          onChange={(e) => setCustomEssayTopic(e.target.value)}
+                          placeholder="Contoh: Persamaan linear satu variabel, Fotosintesis, atau Teks Eksplanasi..."
+                          className="w-full border-2 border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Jumlah Essay
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={customEssayCount}
+                          onChange={(e) => setCustomEssayCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                          className="w-full border-2 border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <button
+                          type="button"
+                          onClick={handleGenerateCustomEssayAi}
+                          disabled={isGeneratingCustomEssay || isGeneratingAi}
+                          className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Sparkles size={14} className={clsx(isGeneratingCustomEssay && 'animate-spin')} />
+                          <span>{isGeneratingCustomEssay ? 'Membuat Essay...' : 'Buat Soal Essay AI'}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1418,13 +1601,18 @@ export default function AdminRemedialPage() {
                               )}
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <div>
-                                  <label className="text-[10px] font-bold uppercase text-slate-500">Kunci Jawaban</label>
-                                  <input
-                                    type="text"
-                                    value={item.kunci}
-                                    onChange={(e) => handleUpdateAiItemField(item.id, 'kunci', e.target.value)}
+                                  <label className="text-[10px] font-bold uppercase text-slate-500">Tipe Soal</label>
+                                  <select
+                                    value={item.tipe}
+                                    onChange={(e) => handleUpdateAiItemField(item.id, 'tipe', e.target.value)}
                                     className="w-full border border-slate-300 rounded-lg p-2 text-xs font-bold bg-white"
-                                  />
+                                  >
+                                    <option value="PG">PG</option>
+                                    <option value="PG Kompleks">PG Kompleks</option>
+                                    <option value="Benar/Salah">Benar/Salah</option>
+                                    <option value="Isian">Isian</option>
+                                    <option value="Essay">Essay</option>
+                                  </select>
                                 </div>
                                 <div>
                                   <label className="text-[10px] font-bold uppercase text-slate-500">Tingkat Kesulitan</label>
@@ -1439,14 +1627,44 @@ export default function AdminRemedialPage() {
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="text-[10px] font-bold uppercase text-slate-500">Pembahasan</label>
+                                  <label className="text-[10px] font-bold uppercase text-slate-500">Bobot Soal</label>
                                   <input
-                                    type="text"
-                                    value={item.pembahasan || ''}
-                                    onChange={(e) => handleUpdateAiItemField(item.id, 'pembahasan', e.target.value)}
-                                    className="w-full border border-slate-300 rounded-lg p-2 text-xs bg-white"
+                                    type="number"
+                                    min={1}
+                                    value={item.bobot}
+                                    onChange={(e) => handleUpdateAiItemField(item.id, 'bobot', Number(e.target.value) || 1)}
+                                    className="w-full border border-slate-300 rounded-lg p-2 text-xs font-bold bg-white"
                                   />
                                 </div>
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-bold uppercase text-slate-500">
+                                  {item.tipe === 'Essay' ? 'Kunci Jawaban Ideal / Rubrik Koreksi AI' : 'Kunci Jawaban'}
+                                </label>
+                                {item.tipe === 'Essay' ? (
+                                  <textarea
+                                    rows={3}
+                                    value={item.kunci}
+                                    onChange={(e) => handleUpdateAiItemField(item.id, 'kunci', e.target.value)}
+                                    className="w-full border border-slate-300 rounded-lg p-2 text-xs font-medium bg-white"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={item.kunci}
+                                    onChange={(e) => handleUpdateAiItemField(item.id, 'kunci', e.target.value)}
+                                    className="w-full border border-slate-300 rounded-lg p-2 text-xs font-bold bg-white"
+                                  />
+                                )}
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-bold uppercase text-slate-500">Pembahasan</label>
+                                <input
+                                  type="text"
+                                  value={item.pembahasan || ''}
+                                  onChange={(e) => handleUpdateAiItemField(item.id, 'pembahasan', e.target.value)}
+                                  className="w-full border border-slate-300 rounded-lg p-2 text-xs bg-white"
+                                />
                               </div>
                             </div>
                           ) : (
@@ -1563,6 +1781,7 @@ export default function AdminRemedialPage() {
                       <th className="p-3.5 text-center">Nilai Utama</th>
                       <th className="p-3.5 text-center">Skor Remedial</th>
                       <th className="p-3.5 text-center">Nilai Remedial (Max KKM)</th>
+                      <th className="p-3.5 text-center">Percobaan</th>
                       <th className="p-3.5 text-center">Mode</th>
                       <th className="p-3.5 text-center">Aksi</th>
                     </tr>
@@ -1570,7 +1789,7 @@ export default function AdminRemedialPage() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredResults.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="p-10 text-center text-slate-400 font-semibold">
+                        <td colSpan={9} className="p-10 text-center text-slate-400 font-semibold">
                           Belum ada siswa yang menyelesaikan sesi remedial pada filter ini.
                         </td>
                       </tr>
@@ -1609,6 +1828,10 @@ export default function AdminRemedialPage() {
                             >
                               {formatBobot(r.nilai_remedial_akhir)}
                             </span>
+                          </td>
+                          <td className="p-3.5 text-center font-bold text-xs text-slate-600">
+                            {r.attempt_count || 1}
+                            {config.max_attempts > 0 ? `/${config.max_attempts}x` : 'x (∞)'}
                           </td>
                           <td className="p-3.5 text-center text-xs font-bold text-slate-600">
                             {r.mode_dikerjakan === 'ai_mirip'

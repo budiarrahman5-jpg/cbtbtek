@@ -165,13 +165,19 @@ export async function POST(req: Request) {
     const {
       namaPaket = 'Ujian',
       difficulty = 'sedang', // 'mudah' | 'sedang' | 'hots' | 'campur'
+      questionType = 'auto', // 'auto' | 'pg' | 'essay' | 'campur_pg_essay'
       sourceQuestions = [],
+      customEssayTopic = '',
+      customEssayCount = 0,
+      startSourceNo = 1,
       provider,
     } = body || {};
 
-    if (!Array.isArray(sourceQuestions) || sourceQuestions.length === 0) {
+    const isCustomEssayMode = Boolean(String(customEssayTopic || '').trim()) && Number(customEssayCount) > 0;
+
+    if (!isCustomEssayMode && (!Array.isArray(sourceQuestions) || sourceQuestions.length === 0)) {
       return NextResponse.json(
-        { error: 'Pilih minimal 1 nomor soal ujian utama untuk dibuatkan soal remedial AI.' },
+        { error: 'Pilih minimal 1 nomor soal ujian utama atau masukkan topik Essay AI.' },
         { status: 400 }
       );
     }
@@ -206,6 +212,17 @@ export async function POST(req: Request) {
         'CAMPUR: distribusikan tingkat kesulitan secara bervariasi dan proporsional antara "Mudah", "Sedang", dan "HOTS" pada soal-soal yang dihasilkan.',
     };
 
+    const typeDesc: Record<string, string> = {
+      auto:
+        'IKUTI TIPE SOAL ASLI: Jika sumber "PG" -> buat "PG" (kunci 1 huruf kapital A-E); jika "PG Kompleks" -> buat "PG Kompleks" (kunci dipisah koma misal "A,C"); jika "Benar/Salah" -> buat "Benar/Salah" (kunci "BENAR"/"SALAH"); jika "Isian" -> buat "Isian"; jika "Essay" -> buat "Essay" (kosongkan opsi_a..opsi_e, isi "kunci" dengan jawaban ideal & poin-poin rubrik penilaian yang jelas); jika "Menjodohkan" -> ubah menjadi "PG" 4 opsi.',
+      pg:
+        'SEMUA PILIHAN GANDA (PG): Ubah seluruh soal menjadi tipe "PG" dengan opsi_a, opsi_b, opsi_c, opsi_d (dan opsi_e jika perlu) serta kunci 1 huruf kapital ("A", "B", "C", "D", atau "E").',
+      essay:
+        'SEMUA ESSAY / URAIAN: Ubah seluruh soal menjadi tipe "Essay" (uraian terbuka yang menguji pemahaman konsep). Kosongkan opsi_a, opsi_b, opsi_c, opsi_d, opsi_e (isi string kosong ""). Pada field "kunci", tuliskan JAWABAN IDEAL beserta kata kunci / poin rubrik penilaian yang lengkap dan terukur agar sistem AI dapat mengoreksi jawaban siswa dengan adil.',
+      campur_pg_essay:
+        'CAMPUR PG & ESSAY: Buat sekitar separuh soal bertipe "PG" (4 opsi A-D, kunci 1 huruf kapital) dan separuh lainnya bertipe "Essay" (opsi_a..e kosong "", field "kunci" berisi jawaban ideal & poin rubrik penilaian).',
+    };
+
     const compactSources = sourceQuestions.map((q: any) => ({
       source_soal_id: q.id,
       source_no: q.no,
@@ -220,19 +237,47 @@ export async function POST(req: Request) {
       kunci: q.kunci || '',
     }));
 
-    const systemPrompt = `Anda adalah Guru Profesional & Pembuat Soal Evaluasi CBT Sekolah Indonesia.
+    const safeCustomCount = Math.max(1, Math.min(10, Math.floor(Number(customEssayCount) || 3)));
+    const baseStartNo = Math.max(1, Math.floor(Number(startSourceNo) || 1));
+
+    const systemPrompt = isCustomEssayMode
+      ? `Anda adalah Guru Profesional & Pembuat Soal Essay Remedial CBT Sekolah Indonesia.
+Tugas Anda: Membuat TEPAT ${safeCustomCount} soal ESSAY / URAIAN baru untuk kegiatan remedial sesuai topik yang diberikan guru.
+
+ATURAN WAJIB:
+1. Seluruh soal WAJIB bertipe "Essay" dengan opsi_a, opsi_b, opsi_c, opsi_d, opsi_e berupa string kosong "".
+2. Ikuti tingkat kesulitan: ${diffDesc[difficulty] || diffDesc.sedang}
+3. Pada field "kunci", tulis JAWABAN IDEAL & poin-poin rubrik penilaian yang jelas sehingga AI dapat menilai jawaban siswa secara objektif.
+4. Sertakan "pembahasan" singkat 1-2 kalimat yang mendidik untuk halaman Review siswa.
+5. Beri nomor urut "source_no" mulai dari ${baseStartNo} hingga ${baseStartNo + safeCustomCount - 1}.
+6. Output WAJIB JSON valid murni dengan struktur:
+{
+  "questions": [
+    {
+      "source_soal_id": "custom_essay_1",
+      "source_no": ${baseStartNo},
+      "kesulitan": "Mudah | Sedang | HOTS",
+      "tipe": "Essay",
+      "pertanyaan": "Teks pertanyaan essay yang jelas...",
+      "opsi_a": "",
+      "opsi_b": "",
+      "opsi_c": "",
+      "opsi_d": "",
+      "opsi_e": "",
+      "kunci": "Jawaban ideal lengkap beserta poin kunci penilaian.",
+      "bobot": 10,
+      "pembahasan": "Penjelasan singkat konsep untuk siswa."
+    }
+  ]
+}`
+      : `Anda adalah Guru Profesional & Pembuat Soal Evaluasi CBT Sekolah Indonesia.
 Tugas Anda: Membuat soal REMEDIAL BARU yang MIRIP / SETARA materi & indikatornya dengan setiap soal ujian utama yang diberikan, namun BERBEDA kalimat, angka, kasus, dan pilihan jawabannya (agar siswa benar-benar memahami konsep, bukan sekadar menghafal kunci lama).
 
 ATURAN WAJIB:
 1. Untuk SETIAP soal sumber dalam daftar, buat TEPAT 1 soal remedial pengganti dengan "source_soal_id" dan "source_no" yang SAMA PERSIS.
 2. Ikuti tingkat kesulitan yang diminta: ${diffDesc[difficulty] || diffDesc.sedang}
-3. Tipe soal yang didukung otomatis di remedial:
-   - Jika soal sumber bertipe "PG" -> buat "PG" dengan opsi_a, opsi_b, opsi_c, opsi_d (dan opsi_e hanya jika soal sumber punya opsi_e), kunci berupa 1 huruf kapital ("A", "B", "C", "D", atau "E").
-   - Jika soal sumber bertipe "PG Kompleks" -> buat "PG Kompleks" dengan kunci huruf dipisah koma, misal "A,C".
-   - Jika soal sumber bertipe "Benar/Salah" -> buat "Benar/Salah" dengan kunci "BENAR" atau "SALAH".
-   - Jika soal sumber bertipe "Isian" -> buat "Isian" dengan jawaban singkat pasti pada "kunci".
-   - Jika soal sumber bertipe "Menjodohkan" atau "Essay" -> ubah menjadi tipe "PG" 4 opsi (A-D) yang menguji indikator materi yang sama agar siswa bisa langsung dinilai otomatis & mendapat review instan!
-4. Pastikan kunci jawaban 100% BENAR secara ilmiah/matematis dan sesuai dengan teks opsi yang Anda tulis!
+3. Ikuti aturan bentuk/tipe soal: ${typeDesc[questionType] || typeDesc.auto}
+4. Pastikan kunci jawaban 100% BENAR secara ilmiah/matematis dan sesuai dengan teks opsi/pertanyaan yang Anda tulis!
 5. Sertakan "pembahasan" singkat 1-2 kalimat yang membantu siswa belajar saat melihat halaman Review.
 6. Output WAJIB berupa JSON valid murni dengan struktur persis berikut:
 {
@@ -241,22 +286,30 @@ ATURAN WAJIB:
       "source_soal_id": "id-asli-dari-input",
       "source_no": 1,
       "kesulitan": "Mudah | Sedang | HOTS",
-      "tipe": "PG",
+      "tipe": "PG | PG Kompleks | Benar/Salah | Isian | Essay",
       "pertanyaan": "Teks pertanyaan baru yang jelas dan rapi...",
-      "opsi_a": "Pilihan A",
+      "opsi_a": "Pilihan A (kosongkan jika Essay/Isian/Benar-Salah)",
       "opsi_b": "Pilihan B",
       "opsi_c": "Pilihan C",
       "opsi_d": "Pilihan D",
       "opsi_e": "",
-      "kunci": "B",
+      "kunci": "B (atau jawaban ideal lengkap jika tipe Essay)",
       "bobot": 1,
-      "pembahasan": "Penjelasan singkat mengapa B benar."
+      "pembahasan": "Penjelasan singkat mengapa jawaban tersebut benar."
     }
   ]
 }`;
 
-    const userPrompt = `Paket Ujian Utama: ${namaPaket}
+    const userPrompt = isCustomEssayMode
+      ? `Paket Ujian Utama: ${namaPaket}
+Topik / Materi Soal Essay Remedial: ${String(customEssayTopic).trim()}
+Tingkat Kesulitan: ${String(difficulty).toUpperCase()}
+Jumlah Soal Essay yang Harus Dibuat: ${safeCustomCount} soal
+
+Hasilkan ${safeCustomCount} soal Essay remedial berkualitas dalam format JSON valid.`
+      : `Paket Ujian Utama: ${namaPaket}
 Target Tingkat Kesulitan: ${String(difficulty).toUpperCase()}
+Target Bentuk Soal: ${String(questionType).toUpperCase()}
 Jumlah Soal yang Harus Dibuat: ${compactSources.length} soal
 
 Daftar Soal Sumber Ujian Utama:
@@ -307,11 +360,12 @@ Hasilkan ${compactSources.length} soal remedial paralel dalam format JSON valid.
     }
 
     const normalizedQuestions = parsed.questions.map((q: any, idx: number) => {
-      const src =
-        compactSources.find((s: any) => s.source_soal_id === q.source_soal_id) ||
-        compactSources.find((s: any) => s.source_no === Number(q.source_no)) ||
-        compactSources[idx] ||
-        {};
+      const src = isCustomEssayMode
+        ? { source_soal_id: `custom_essay_${baseStartNo + idx}`, source_no: baseStartNo + idx, bobot: 10 }
+        : compactSources.find((s: any) => s.source_soal_id === q.source_soal_id) ||
+          compactSources.find((s: any) => s.source_no === Number(q.source_no)) ||
+          compactSources[idx] ||
+          {};
       const rawDiff = String(q.kesulitan || '').toLowerCase();
       const kesulitan: 'Mudah' | 'Sedang' | 'HOTS' = rawDiff.includes('hots')
         ? 'HOTS'
@@ -323,20 +377,30 @@ Hasilkan ${compactSources.length} soal remedial paralel dalam format JSON valid.
               ? 'Mudah'
               : 'Sedang';
 
+      const finalTipe = isCustomEssayMode
+        ? 'Essay'
+        : questionType === 'essay'
+          ? 'Essay'
+          : questionType === 'pg'
+            ? 'PG'
+            : String(q.tipe || 'PG');
+
+      const isEssay = finalTipe === 'Essay';
+
       return {
         id: `ai_${src.source_soal_id || idx}_${Date.now()}_${idx}`,
         source_soal_id: String(src.source_soal_id || q.source_soal_id || ''),
-        source_no: Number(src.source_no || q.source_no || idx + 1),
+        source_no: Number(src.source_no || q.source_no || baseStartNo + idx),
         kesulitan,
-        tipe: String(q.tipe || 'PG'),
+        tipe: finalTipe,
         pertanyaan: String(q.pertanyaan || '').trim(),
-        opsi_a: String(q.opsi_a || '').trim(),
-        opsi_b: String(q.opsi_b || '').trim(),
-        opsi_c: String(q.opsi_c || '').trim(),
-        opsi_d: String(q.opsi_d || '').trim(),
-        opsi_e: String(q.opsi_e || '').trim(),
+        opsi_a: isEssay ? '' : String(q.opsi_a || '').trim(),
+        opsi_b: isEssay ? '' : String(q.opsi_b || '').trim(),
+        opsi_c: isEssay ? '' : String(q.opsi_c || '').trim(),
+        opsi_d: isEssay ? '' : String(q.opsi_d || '').trim(),
+        opsi_e: isEssay ? '' : String(q.opsi_e || '').trim(),
         kunci: String(q.kunci || '').trim(),
-        bobot: Number(src.bobot || q.bobot || 1) || 1,
+        bobot: Number(src.bobot || q.bobot || (isEssay ? 10 : 1)) || (isEssay ? 10 : 1),
         pembahasan: String(q.pembahasan || '').trim(),
       };
     });

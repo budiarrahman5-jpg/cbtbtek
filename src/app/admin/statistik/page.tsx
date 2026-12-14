@@ -1558,7 +1558,8 @@ export default function StatistikPage() {
           statusLabel = remRec ? 'Tuntas Utama (+ Perbaikan)' : 'Tuntas (Ujian Utama)';
           statusType = 'tuntas_utama';
         } else if (remRec) {
-          nilaiRemedial = computeNilaiRemedialAkhir(nilaiUtama, remRec.skor_remedial_mentah, kkm);
+          const bestSource = Math.max(remRec.skor_remedial_mentah ?? 0, remRec.nilai_remedial_akhir ?? 0);
+          nilaiRemedial = computeNilaiRemedialAkhir(nilaiUtama, bestSource, kkm);
           if (nilaiRemedial >= kkm) {
             statusLabel = 'Tuntas via Remedial';
             statusType = 'tuntas_remedial';
