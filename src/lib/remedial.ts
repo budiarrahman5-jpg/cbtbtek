@@ -87,6 +87,18 @@ export interface RemedialStudentResult {
   soal_dikerjakan: RemedialAiSoalItem[];
   jawaban_remedial: Record<string, any>;
   essay_grades?: Record<string, RemedialEssayGradeItem>;
+  /** Daftar seluruh soal remedial dari percobaan 1 agar halaman Review selalu lengkap */
+  all_remedial_items?: RemedialAiSoalItem[];
+  /** Gabungan jawaban terbaik/terbaru dari semua percobaan remedial */
+  all_jawaban_remedial?: Record<string, any>;
+  /** Gabungan penilaian essay AI dari semua percobaan remedial */
+  all_essay_grades?: Record<string, RemedialEssayGradeItem>;
+  /** Skor per source_soal_id ujian utama (dimulai dari hasil ujian utama + perbaikan remedial) */
+  cumulative_source_scores?: Record<string, number>;
+  /** ID soal remedial yang masih salah pada percobaan terakhir (menjadi soal untuk remedial berikutnya) */
+  remaining_wrong_ids?: string[];
+  /** Skor kumulatif (utama + perbaikan remedial) terhadap total bobot ujian utama sebelum dipotong KKM */
+  skor_kumulatif_terakhir?: number;
   jumlah_soal_remedial: number;
   jumlah_benar_remedial: number;
   skor_remedial_mentah: number;

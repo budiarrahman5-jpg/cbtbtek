@@ -51,7 +51,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 
-type Stage = 'loading' | 'disabled' | 'login' | 'waiting' | 'countdown' | 'revealed' | 'working' | 'review';
+type Stage = 'loading' | 'disabled' | 'login' | 'waiting' | 'countdown' | 'revealed' | 'working' | 'attempt_result' | 'review';
 
 interface PaketBundle {
   paket: any;
@@ -205,6 +205,7 @@ export default function RemedialStudentPage() {
 
   // Active working / review package
   const [activeBundlePaketId, setActiveBundlePaketId] = useState<string>('');
+  const [workingQuestions, setWorkingQuestions] = useState<RemedialAiSoalItem[]>([]);
   const [currentQIdx, setCurrentQIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [isSavingRemedial, setIsSavingRemedial] = useState(false);
@@ -584,20 +585,65 @@ export default function RemedialStudentPage() {
 
   const activeBundle = bundles.find((b) => b.paket.id === activeBundlePaketId) || null;
 
+  // Menentukan daftar soal untuk percobaan berikutnya:
+  // Percobaan 1 = seluruh soal remedial awal; Percobaan 2+ = HANYA soal yang masih salah di remedial sebelumnya!
+  const getNextAttemptQuestions = (b: PaketBundle): RemedialAiSoalItem[] => {
+    const res = b.savedResult;
+    if (!res) return b.remedialItemsToWork;
+    const pool =
+      Array.isArray(res.all_remedial_items) && res.all_remedial_items.length > 0
+        ? res.all_remedial_items
+        : Array.isArray(res.soal_dikerjakan) && res.soal_dikerjakan.length > 0
+          ? res.soal_dikerjakan
+          : b.remedialItemsToWork;
+
+    if (Array.isArray(res.remaining_wrong_ids)) {
+      const wrongSet = new Set(res.remaining_wrong_ids);
+      return pool.filter((q) => wrongSet.has(q.id));
+    }
+
+    // Fallback untuk data remedial lama yang belum menyimpan remaining_wrong_ids
+    const ansMap = res.all_jawaban_remedial || res.jawaban_remedial || {};
+    const egMap = res.all_essay_grades || res.essay_grades || {};
+    return pool.filter((q) => {
+      if (q.tipe === 'Essay') return !egMap[q.id]?.is_benar;
+      return !isSoalJawabanSempurna(q, ansMap[q.id]);
+    });
+  };
+
   const canStudentRetry = (b: PaketBundle): boolean => {
     if (!b.savedResult) return false;
-    // Hanya siswa remedial (< KKM) yang nilai akhirnya masih < KKM yang bisa mengulang
+    // Hanya siswa remedial (< KKM) yang nilai akhirnya masih < KKM yang boleh mengulang
     if (b.nilaiUtama >= config.kkm) return false;
     if (b.savedResult.nilai_remedial_akhir >= config.kkm) return false;
-    if (b.remedialItemsToWork.length === 0) return false;
+    const nextQs = getNextAttemptQuestions(b);
+    if (nextQs.length === 0) return false;
     const maxAtt = config.max_attempts ?? 1;
     const used = b.savedResult.attempt_count || 1;
     if (maxAtt === 0) return true; // Tanpa batas sampai mencapai KKM
     return used < maxAtt;
   };
 
+  // Opsi B: Review terkunci selama belum tuntas & masih memiliki kesempatan mengulang;
+  // terbuka otomatis begitu mencapai KKM ATAU seluruh kesempatan remedial telah habis.
+  const canOpenReview = (b: PaketBundle): boolean => {
+    if (!b.savedResult) return false;
+    if (b.nilaiUtama >= config.kkm || b.savedResult.nilai_remedial_akhir >= config.kkm) {
+      return true;
+    }
+    return !canStudentRetry(b);
+  };
+
   const handleRetryRemedial = (bundle: PaketBundle) => {
+    const nextQs = getNextAttemptQuestions(bundle);
+    if (nextQs.length === 0) {
+      setActiveBundlePaketId(bundle.paket.id);
+      setReviewTab('remedial');
+      setStage('review');
+      return;
+    }
     setActiveBundlePaketId(bundle.paket.id);
+    setWorkingQuestions(nextQs);
     setAnswers({});
     setCurrentQIdx(0);
     setStage('working');
@@ -617,15 +663,20 @@ export default function RemedialStudentPage() {
   const handleStartWorkingBundle = async (bundle: PaketBundle) => {
     setActiveBundlePaketId(bundle.paket.id);
 
-    // Jika sudah pernah menyelesaikan remedial atau nilainya sempurna 100 (0 salah)
+    // Jika sudah pernah mengerjakan remedial sebelumnya:
+    // - Jika belum tuntas & masih bisa mengulang -> masuk layar hasil sementara / langsung lanjut remedial soal salah (JANGAN buka Review!)
+    // - Jika sudah tuntas atau jatah percobaan habis -> buka Review
     if (bundle.savedResult) {
+      if (!canOpenReview(bundle)) {
+        setStage('attempt_result');
+        return;
+      }
       setReviewTab('ujian');
       setStage('review');
       return;
     }
 
     if (bundle.modeToWork === 'sempurna' || bundle.remedialItemsToWork.length === 0) {
-      // Catat selesai sempurna lalu langsung buka review
       const res: RemedialStudentResult = {
         user_id: student.id,
         nama: student.nama,
@@ -638,10 +689,15 @@ export default function RemedialStudentPage() {
         mode_dikerjakan: 'sempurna',
         soal_dikerjakan: [],
         jawaban_remedial: {},
+        all_remedial_items: [],
+        all_jawaban_remedial: {},
+        remaining_wrong_ids: [],
+        skor_kumulatif_terakhir: bundle.nilaiUtama,
         jumlah_soal_remedial: 0,
         jumlah_benar_remedial: 0,
         skor_remedial_mentah: 100,
         nilai_remedial_akhir: bundle.nilaiUtama,
+        attempt_count: 1,
         completed_at: new Date().toISOString(),
       };
       await saveRemedialStudentResult(res);
@@ -653,6 +709,7 @@ export default function RemedialStudentPage() {
       return;
     }
 
+    setWorkingQuestions(bundle.remedialItemsToWork);
     setAnswers({});
     setCurrentQIdx(0);
     setStage('working');
@@ -688,18 +745,18 @@ export default function RemedialStudentPage() {
 
   const handleSubmitRemedial = async () => {
     if (!activeBundle || !student) return;
-    const soalToWork = activeBundle.remedialItemsToWork;
+    const soalToWork = workingQuestions.length > 0 ? workingQuestions : activeBundle.remedialItemsToWork;
     const unansweredIdx = soalToWork.findIndex((q) => !isQuestionAnswered(q));
 
     if (unansweredIdx !== -1) {
       alert(
-        `Masih ada soal yang belum dijawab (Nomor ${unansweredIdx + 1}). Jawab semua soal terlebih dahulu agar Review dapat terbuka!`
+        `Masih ada soal yang belum dijawab (Nomor ${unansweredIdx + 1}). Jawab semua soal terlebih dahulu sebelum mengirim!`
       );
       setCurrentQIdx(unansweredIdx);
       return;
     }
 
-    if (!confirm('Kirim semua jawaban remedial/perbaikan sekarang dan lihat halaman Review?')) {
+    if (!confirm('Kirim semua jawaban remedial/perbaikan sekarang?')) {
       return;
     }
 
@@ -735,34 +792,113 @@ export default function RemedialStudentPage() {
         }
       }
 
-      let totalBobot = 0;
-      let totalBenarBobot = 0;
-      let countBenar = 0;
+      const prevRes = activeBundle.savedResult;
+
+      // 1. Bangun peta skor & bobot UJIAN UTAMA sebagai dasar perhitungan kumulatif
+      const detailUtama = activeBundle.hasilUtama?.detail_jawaban || {};
+      const mainBobotBySoalId: Record<string, number> = {};
+      const baseCumulativeScores: Record<string, number> = {};
+      let totalBobotUtama = 0;
+
+      activeBundle.mainSoal.forEach((s: any) => {
+        const b = getSoalBobot(s);
+        mainBobotBySoalId[s.id] = b;
+        totalBobotUtama += b;
+        const scUtama = hitungSkorSatuSoal(s, detailUtama[s.id], detailUtama);
+        const prevSaved = prevRes?.cumulative_source_scores?.[s.id] ?? 0;
+        baseCumulativeScores[s.id] = roundBobot(Math.max(scUtama, prevSaved), 2);
+      });
+
+      // 2. Gabungkan seluruh soal, jawaban, & skor Essay dari percobaan sebelumnya + percobaan ini
+      const allRemedialItems: RemedialAiSoalItem[] =
+        Array.isArray(prevRes?.all_remedial_items) && prevRes.all_remedial_items.length > 0
+          ? prevRes.all_remedial_items
+          : activeBundle.remedialItemsToWork.length > 0
+            ? activeBundle.remedialItemsToWork
+            : soalToWork;
+      const mergedAnswers: Record<string, any> = {
+        ...(prevRes?.all_jawaban_remedial || prevRes?.jawaban_remedial || {}),
+        ...answers,
+      };
+      const mergedEssayGrades: Record<string, RemedialEssayGradeItem> = {
+        ...(prevRes?.all_essay_grades || prevRes?.essay_grades || {}),
+        ...essayGrades,
+      };
+
+      // 3. Evaluasi percobaan ini: tentukan mana yang benar dan mana yang MASIH SALAH (remaining_wrong_ids)
+      let attemptBenarCount = 0;
+      const remainingWrongIds: string[] = [];
 
       soalToWork.forEach((q) => {
-        const b = q.bobot > 0 ? q.bobot : 1;
-        totalBobot += b;
+        const qBobot = q.bobot > 0 ? q.bobot : 1;
+        let sc = 0;
+        let isBenar = false;
+
         if (q.tipe === 'Essay') {
           const eg = essayGrades[q.id];
-          const sc = eg ? eg.skor : 0;
-          totalBenarBobot += sc;
-          if (eg?.is_benar || sc >= b * 0.7) countBenar++;
+          sc = eg ? eg.skor : 0;
+          isBenar = Boolean(eg?.is_benar || sc >= qBobot * 0.7);
         } else {
-          const sc = hitungSkorSatuSoal(q, answers[q.id]);
-          totalBenarBobot += sc;
-          if (sc >= b - 0.001) countBenar++;
+          sc = hitungSkorSatuSoal(q, answers[q.id]);
+          isBenar = sc >= qBobot - 0.001;
+        }
+
+        if (isBenar) {
+          attemptBenarCount++;
+        } else {
+          remainingWrongIds.push(q.id);
+        }
+
+        // Jika soal remedial terpetakan ke nomor soal ujian utama, tambahkan skor perbaikannya ke skor kumulatif ujian utama
+        if (q.source_soal_id && mainBobotBySoalId[q.source_soal_id] !== undefined) {
+          const mappedMainBobot = mainBobotBySoalId[q.source_soal_id];
+          const mappedEarned = roundBobot((sc / qBobot) * mappedMainBobot, 2);
+          baseCumulativeScores[q.source_soal_id] = Math.max(
+            baseCumulativeScores[q.source_soal_id] || 0,
+            mappedEarned
+          );
         }
       });
 
-      const skorMentah = totalBobot > 0 ? roundBobot((totalBenarBobot / totalBobot) * 100, 2) : 0;
+      // 4. Hitung Nilai Kumulatif = (Skor Benar Utama + Tambahan Skor Benar Remedial) / Total Bobot Ujian Utama * 100
+      const earnedMapped = Object.values(baseCumulativeScores).reduce((acc, v) => acc + v, 0);
+
+      // Tangani soal Essay AI topik bebas (tidak punya source_soal_id di ujian utama) secara proporsional terhadap kekurangan nilai utama
+      const standaloneItems = allRemedialItems.filter(
+        (q) => !q.source_soal_id || mainBobotBySoalId[q.source_soal_id] === undefined
+      );
+      let standaloneBonus = 0;
+      if (standaloneItems.length > 0 && totalBobotUtama > 0) {
+        let stTotalBobot = 0;
+        let stEarnedBobot = 0;
+        standaloneItems.forEach((q) => {
+          const b = q.bobot > 0 ? q.bobot : 1;
+          stTotalBobot += b;
+          if (q.tipe === 'Essay') {
+            stEarnedBobot += mergedEssayGrades[q.id]?.skor || 0;
+          } else {
+            stEarnedBobot += hitungSkorSatuSoal(q, mergedAnswers[q.id]);
+          }
+        });
+        const remainingDeficit = Math.max(0, totalBobotUtama - earnedMapped);
+        if (stTotalBobot > 0) {
+          standaloneBonus = (stEarnedBobot / stTotalBobot) * remainingDeficit;
+        }
+      }
+
+      const totalEarnedCumulative = Math.min(totalBobotUtama, earnedMapped + standaloneBonus);
+      const skorKumulatif =
+        totalBobotUtama > 0
+          ? roundBobot((totalEarnedCumulative / totalBobotUtama) * 100, 2)
+          : activeBundle.nilaiUtama;
+
       const nilaiAkhirAttemptIni = computeNilaiRemedialAkhir(
         activeBundle.nilaiUtama,
-        skorMentah,
+        skorKumulatif,
         config.kkm
       );
 
       // Catat jumlah percobaan & pertahankan nilai terbaik (tidak pernah turun saat mengulang)
-      const prevRes = activeBundle.savedResult;
       const nextAttemptCount = (prevRes?.attempt_count || 0) + 1;
       const bestNilaiAkhir = prevRes
         ? roundBobot(Math.max(prevRes.nilai_remedial_akhir, nilaiAkhirAttemptIni), 2)
@@ -787,8 +923,8 @@ export default function RemedialStudentPage() {
         {
           attempt: nextAttemptCount,
           jumlah_soal: soalToWork.length,
-          jumlah_benar: countBenar,
-          skor_mentah: skorMentah,
+          jumlah_benar: attemptBenarCount,
+          skor_mentah: skorKumulatif,
           nilai_akhir: nilaiAkhirAttemptIni,
           completed_at: completedAtIso,
         },
@@ -807,9 +943,15 @@ export default function RemedialStudentPage() {
         soal_dikerjakan: soalToWork,
         jawaban_remedial: answers,
         essay_grades: essayGrades,
+        all_remedial_items: allRemedialItems,
+        all_jawaban_remedial: mergedAnswers,
+        all_essay_grades: mergedEssayGrades,
+        cumulative_source_scores: baseCumulativeScores,
+        remaining_wrong_ids: remainingWrongIds,
+        skor_kumulatif_terakhir: skorKumulatif,
         jumlah_soal_remedial: soalToWork.length,
-        jumlah_benar_remedial: countBenar,
-        skor_remedial_mentah: skorMentah,
+        jumlah_benar_remedial: attemptBenarCount,
+        skor_remedial_mentah: skorKumulatif,
         nilai_remedial_akhir: bestNilaiAkhir,
         attempt_count: nextAttemptCount,
         attempt_history: nextHistory,
@@ -825,21 +967,35 @@ export default function RemedialStudentPage() {
         )
       );
 
+      // Cek apakah siswa sudah TUNTAS atau kesempatan remedial sudah HABIS (Opsi B)
+      const isSudahTuntas = activeBundle.nilaiUtama >= config.kkm || bestNilaiAkhir >= config.kkm;
+      const maxAtt = config.max_attempts ?? 1;
+      const stillHasQuota = maxAtt === 0 || nextAttemptCount < maxAtt;
+      const canRetryNext = !isSudahTuntas && stillHasQuota && remainingWrongIds.length > 0;
+
       updateRemedialPresence({
         user_id: student.id,
         nama: student.nama,
         kelas_id: student.kelas_id || '',
         kelas_nama: student.kelas?.nama_kelas || '-',
-        stage: 'done',
+        stage: canRetryNext ? 'revealed' : 'done',
         paket_id: activeBundle.paket.id,
         updated_at: Date.now(),
       });
 
-      if (soundEnabled) playCelebrationFanfare();
-      setShowConfetti(true);
-      setTimeout(() => setShowConfetti(false), 4500);
-      setReviewTab('remedial');
-      setStage('review');
+      if (canRetryNext) {
+        // BELUM TUNTAS & masih punya kesempatan -> JANGAN tampilkan Review dulu!
+        setStage('attempt_result');
+      } else {
+        // SUDAH TUNTAS (atau kesempatan remedial habis sesuai Opsi B) -> Buka Review!
+        if (isSudahTuntas) {
+          if (soundEnabled) playCelebrationFanfare();
+          setShowConfetti(true);
+          setTimeout(() => setShowConfetti(false), 4500);
+        }
+        setReviewTab('remedial');
+        setStage('review');
+      }
     } catch (err: any) {
       alert('Gagal menyimpan jawaban remedial: ' + (err?.message || 'Periksa koneksi internet.'));
     } finally {
@@ -1280,16 +1436,22 @@ export default function RemedialStudentPage() {
                     ) : isDoneRemedial ? (
                       <>
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-emerald-700 font-extrabold text-sm">
-                            <CheckCircle2 size={18} />
+                          <div className={clsx(
+                            'flex items-center gap-2 font-extrabold text-sm',
+                            b.savedResult!.nilai_remedial_akhir >= config.kkm ? 'text-emerald-700' : 'text-amber-700'
+                          )}>
+                            {b.savedResult!.nilai_remedial_akhir >= config.kkm ? <CheckCircle2 size={18} /> : <Clock size={18} />}
                             <span>
                               {b.savedResult!.nilai_remedial_akhir >= config.kkm
                                 ? 'Selamat! Nilai remedialmu sudah mencapai KKM!'
-                                : `Percobaan ke-${b.savedResult!.attempt_count || 1} selesai — Nilai Remedial: ${formatBobot(b.savedResult!.nilai_remedial_akhir)} (belum mencapai KKM ${config.kkm})`}
+                                : `Percobaan ke-${b.savedResult!.attempt_count || 1} selesai — Nilai Kumulatif: ${formatBobot(b.savedResult!.nilai_remedial_akhir)} (belum mencapai KKM ${config.kkm})`}
                             </span>
                           </div>
                           <p className="text-xs text-slate-500">
-                            Skor remedial terakhir: <strong>{formatBobot(b.savedResult!.skor_remedial_mentah)}</strong> ({b.savedResult!.jumlah_benar_remedial}/{b.savedResult!.jumlah_soal_remedial} benar) • Percobaan: <strong>{b.savedResult!.attempt_count || 1}{config.max_attempts > 0 ? `/${config.max_attempts}x` : 'x (Sampai KKM)'}</strong>.
+                            Percobaan: <strong>{b.savedResult!.attempt_count || 1}{config.max_attempts > 0 ? `/${config.max_attempts}x` : 'x (Sampai KKM)'}</strong>
+                            {canStudentRetry(b) && (
+                              <> • Masih ada <strong>{getNextAttemptQuestions(b).length} soal</strong> yang belum tepat (Review terkunci sampai tuntas).</>
+                            )}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1301,18 +1463,20 @@ export default function RemedialStudentPage() {
                             >
                               <RefreshCw size={15} />
                               <span>
-                                Coba Lagi (Ke-{(b.savedResult!.attempt_count || 1) + 1})
+                                Lanjut Remedial Ke-{(b.savedResult!.attempt_count || 1) + 1} ({getNextAttemptQuestions(b).length} Soal Salah)
                               </span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleStartWorkingBundle(b)}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition active:scale-95 cursor-pointer"
-                          >
-                            <BookOpen size={16} />
-                            <span>Buka Review</span>
-                          </button>
+                          {canOpenReview(b) && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartWorkingBundle(b)}
+                              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition active:scale-95 cursor-pointer"
+                            >
+                              <BookOpen size={16} />
+                              <span>Buka Review</span>
+                            </button>
+                          )}
                         </div>
                       </>
                     ) : b.modeToWork === 'sempurna' ? (
@@ -1381,9 +1545,10 @@ export default function RemedialStudentPage() {
 
   // ==================== STAGE: WORKING (KERJAKAN SOAL REMEDIAL / PERBAIKAN) ====================
   if (stage === 'working' && activeBundle) {
-    const soalListWork = activeBundle.remedialItemsToWork;
+    const soalListWork = workingQuestions.length > 0 ? workingQuestions : activeBundle.remedialItemsToWork;
     const currentQ = soalListWork[currentQIdx];
     const answeredCount = soalListWork.filter((q) => isQuestionAnswered(q)).length;
+    const currentAttemptNo = (activeBundle.savedResult?.attempt_count || 0) + 1;
 
     return (
       <div className="min-h-screen bg-slate-100 pb-20">
@@ -1404,7 +1569,7 @@ export default function RemedialStudentPage() {
                 </h1>
               </div>
               <p className="text-[11px] text-slate-500 font-semibold">
-                {student?.nama} • Terjawab {answeredCount}/{soalListWork.length} soal
+                {student?.nama} • Percobaan ke-{currentAttemptNo} • Terjawab {answeredCount}/{soalListWork.length} soal
               </p>
             </div>
 
@@ -1676,7 +1841,7 @@ export default function RemedialStudentPage() {
                         ? soalListWork.some((q) => q.tipe === 'Essay')
                           ? 'AI Mengoreksi Essay...'
                           : 'Menyimpan...'
-                        : 'Selesai & Buka Review'}
+                        : 'Kirim Jawaban Remedial'}
                     </span>
                   </button>
                 )}
@@ -1688,12 +1853,97 @@ export default function RemedialStudentPage() {
     );
   }
 
+  // ==================== STAGE: ATTEMPT_RESULT (BELUM TUNTAS & MASIH BISA MENGULANG — REVIEW TERKUNCI) ====================
+  if ((stage === 'attempt_result' || (stage === 'review' && activeBundle && !canOpenReview(activeBundle))) && activeBundle) {
+    const savedRes = activeBundle.savedResult;
+    const nextWrongQs = getNextAttemptQuestions(activeBundle);
+    const nextAttemptNo = (savedRes?.attempt_count || 1) + 1;
+
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-amber-950 to-indigo-950 flex items-center justify-center p-4">
+        <div className="w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-amber-200 overflow-hidden animate-in zoom-in-95 duration-300">
+          <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 p-6 text-white text-center space-y-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-xs font-black uppercase tracking-wider">
+              <Clock size={14} /> Percobaan ke-{savedRes?.attempt_count || 1} Selesai
+            </span>
+            <h1 className="text-2xl font-black">Belum Mencapai KKM ({config.kkm})</h1>
+            <p className="text-xs font-bold text-white/90">
+              {activeBundle.paket.nama_paket} • {student?.nama}
+            </p>
+          </div>
+
+          <div className="p-6 space-y-5">
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                <p className="text-[10px] font-extrabold uppercase text-slate-500">Nilai Utama</p>
+                <p className="text-2xl font-black text-rose-600 mt-0.5">
+                  {formatBobot(savedRes?.nilai_utama ?? activeBundle.nilaiUtama)}
+                </p>
+              </div>
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3">
+                <p className="text-[10px] font-extrabold uppercase text-amber-800">Nilai Saat Ini</p>
+                <p className="text-2xl font-black text-amber-900 mt-0.5">
+                  {formatBobot(savedRes?.nilai_remedial_akhir ?? activeBundle.nilaiUtama)}
+                </p>
+              </div>
+              <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3">
+                <p className="text-[10px] font-extrabold uppercase text-rose-700">Sisa Salah</p>
+                <p className="text-2xl font-black text-rose-800 mt-0.5">{nextWrongQs.length}</p>
+              </div>
+            </div>
+
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 text-xs text-indigo-950 space-y-1.5 leading-relaxed">
+              <p className="font-extrabold">
+                💪 Jawaban benarmu di ujian utama &amp; remedial barusan tetap dihitung!
+              </p>
+              <p>
+                Di percobaan ke-{savedRes?.attempt_count || 1}, kamu berhasil menjawab benar <strong>{savedRes?.jumlah_benar_remedial || 0} dari {savedRes?.jumlah_soal_remedial || 0} soal</strong>. Pada remedial berikutnya, kamu cukup mengerjakan <strong>{nextWrongQs.length} soal yang masih salah saja</strong>.
+              </p>
+            </div>
+
+            <div className="bg-slate-100 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 font-semibold flex items-center gap-2">
+              <Lock size={15} className="text-slate-500 shrink-0" />
+              <span>
+                Halaman Review &amp; Kunci Jawaban baru terbuka otomatis setelah nilaimu mencapai KKM <strong>{config.kkm}</strong> (atau setelah seluruh kesempatan remedial selesai).
+              </span>
+            </div>
+
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => handleRetryRemedial(activeBundle)}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition active:scale-95 cursor-pointer"
+              >
+                <RefreshCw size={17} />
+                <span>
+                  Lanjut Remedial ke-{nextAttemptNo}
+                  {config.max_attempts > 0 ? ` dari ${config.max_attempts}` : ''} ({nextWrongQs.length} Soal Salah)
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStage('revealed')}
+                className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
+              >
+                Kembali ke Daftar Paket
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ==================== STAGE: REVIEW (REVIEW UJIAN SEBELUMNYA + REVIEW REMEDIAL) ====================
   if (stage === 'review' && activeBundle) {
     const savedRes = activeBundle.savedResult;
     const detailUtama = activeBundle.hasilUtama?.detail_jawaban || {};
-    const remedialQuestions = savedRes?.soal_dikerjakan || [];
-    const remedialAnswers = savedRes?.jawaban_remedial || {};
+    const remedialQuestions =
+      (Array.isArray(savedRes?.all_remedial_items) && savedRes.all_remedial_items.length > 0
+        ? savedRes.all_remedial_items
+        : savedRes?.soal_dikerjakan) || [];
+    const remedialAnswers = savedRes?.all_jawaban_remedial || savedRes?.jawaban_remedial || {};
+    const remedialEssayGrades = savedRes?.all_essay_grades || savedRes?.essay_grades || {};
 
     const formatAnswerText = (soal: any, rawAns: any): string => {
       if (rawAns === undefined || rawAns === null || rawAns === '') return '(Tidak Dijawab)';
@@ -1762,12 +2012,12 @@ export default function RemedialStudentPage() {
                 </p>
               </div>
               <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs text-center">
-                <p className="text-[11px] font-extrabold uppercase text-slate-500">Skor Pengerjaan Remedial</p>
+                <p className="text-[11px] font-extrabold uppercase text-slate-500">Nilai Kumulatif (Utama + Remedial)</p>
                 <p className="text-3xl font-black text-indigo-600 mt-1">
-                  {formatBobot(savedRes.skor_remedial_mentah)}
+                  {formatBobot(savedRes.skor_kumulatif_terakhir ?? savedRes.skor_remedial_mentah)}
                 </p>
                 <p className="text-[11px] font-bold text-slate-400">
-                  Benar {savedRes.jumlah_benar_remedial} dari {savedRes.jumlah_soal_remedial} soal
+                  Percobaan terakhir: benar {savedRes.jumlah_benar_remedial}/{savedRes.jumlah_soal_remedial} soal
                 </p>
               </div>
               <div className="bg-emerald-50 rounded-2xl p-4 border-2 border-emerald-300 shadow-2xs text-center">
@@ -1848,7 +2098,7 @@ export default function RemedialStudentPage() {
               ) : (
                 remedialQuestions.map((q, idx) => {
                   const ans = remedialAnswers[q.id];
-                  const essayGrade = q.tipe === 'Essay' ? savedRes?.essay_grades?.[q.id] : undefined;
+                  const essayGrade = q.tipe === 'Essay' ? remedialEssayGrades[q.id] : undefined;
                   const isBenar =
                     q.tipe === 'Essay'
                       ? Boolean(essayGrade?.is_benar)

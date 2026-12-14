@@ -1003,7 +1003,7 @@ export default function AdminRemedialPage() {
                       Batas Kesempatan Mengulang Remedial (Sampai Nilai KKM)
                     </label>
                     <p className="text-[11px] text-amber-900/80 mt-0.5">
-                      Jika percobaan pertama belum mencapai KKM {config.kkm}, siswa dapat mengulang sesuai batas ini. Jika sudah mencapai KKM, remedial otomatis selesai.
+                      Jika percobaan ke-1 belum mencapai KKM {config.kkm}, remedial ke-2+ hanya mengulang soal yang masih salah di percobaan sebelumnya (nilai dihitung kumulatif dari jawaban benar ujian utama). Halaman Review otomatis terbuka setelah tuntas atau kesempatan habis.
                     </p>
                   </div>
                 </div>
@@ -1779,7 +1779,7 @@ export default function AdminRemedialPage() {
                       <th className="p-3.5">Nama Siswa</th>
                       <th className="p-3.5">Kelas</th>
                       <th className="p-3.5 text-center">Nilai Utama</th>
-                      <th className="p-3.5 text-center">Skor Remedial</th>
+                      <th className="p-3.5 text-center">Nilai Kumulatif</th>
                       <th className="p-3.5 text-center">Nilai Remedial (Max KKM)</th>
                       <th className="p-3.5 text-center">Percobaan</th>
                       <th className="p-3.5 text-center">Mode</th>
@@ -1812,9 +1812,9 @@ export default function AdminRemedialPage() {
                             </span>
                           </td>
                           <td className="p-3.5 text-center font-semibold text-slate-600">
-                            {formatBobot(r.skor_remedial_mentah)}{' '}
+                            {formatBobot(r.skor_kumulatif_terakhir ?? r.skor_remedial_mentah)}{' '}
                             <span className="text-[10px] text-slate-400">
-                              ({r.jumlah_benar_remedial}/{r.jumlah_soal_remedial})
+                              (Sisa salah: {Array.isArray(r.remaining_wrong_ids) ? r.remaining_wrong_ids.length : Math.max(0, r.jumlah_soal_remedial - r.jumlah_benar_remedial)})
                             </span>
                           </td>
                           <td className="p-3.5 text-center">
