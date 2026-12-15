@@ -38,7 +38,10 @@ export default function Home() {
     }
 
     const fetchConfig = async () => {
-      const { data } = await supabase.from('pengaturan').select('*');
+      const { data } = await supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .in('kunci', ['nama_aplikasi', 'logo_aplikasi']);
       if (data) {
         const nameItem = data.find((d: any) => d.kunci === 'nama_aplikasi');
         if (nameItem?.nilai) {

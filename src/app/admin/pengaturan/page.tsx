@@ -6,6 +6,24 @@ import { supabase } from '@/lib/supabase';
 import { Settings, Save, ShieldAlert, ShieldCheck, Smartphone, Users, Info, Search, X, UserPlus, Edit3, Trash2, Check, Eye, EyeOff, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 
+const PENGATURAN_OWNED_KEYS = [
+  'nama_aplikasi',
+  'logo_aplikasi',
+  'tampil_nilai',
+  'mode_review',
+  'acak_soal',
+  'acak_opsi',
+  'nilai_kkm',
+  'proteksi_layar',
+  'kode_buka_blokir',
+  'proteksi_siswa_list',
+  'exambro_keywords',
+  'groq_api_key',
+  'gemini_api_key',
+  'ai_provider',
+  'fitur_remedial_aktif',
+] as const;
+
 export default function PengaturanPage() {
   const [settings, setSettings] = useState<Record<string, string>>({
     nama_aplikasi: '',
@@ -31,6 +49,9 @@ export default function PengaturanPage() {
   const [isDemo, setIsDemo] = useState(false);
   const [showPanduanModal, setShowPanduanModal] = useState(false);
   const [showRemedialInfoModal, setShowRemedialInfoModal] = useState(false);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [isSavingRemedialToggle, setIsSavingRemedialToggle] = useState(false);
+  const [remedialToggleStatus, setRemedialToggleStatus] = useState<'idle' | 'saved' | 'error'>('idle');
 
   // Data Siswa & Kelas untuk Proteksi Layar Khusus
   const [siswaList, setSiswaList] = useState<any[]>([]);
@@ -281,13 +302,26 @@ export default function PengaturanPage() {
 
   const fetchSettings = async () => {
     setIsLoading(true);
-    const { data } = await supabase.from('pengaturan').select('*');
-    if (data) {
-      const parsed: Record<string, string> = {};
-      data.forEach(item => { parsed[item.kunci] = item.nilai; });
-      setSettings(prev => ({ ...prev, ...parsed }));
+    try {
+      const { data, error } = await supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .in('kunci', [...PENGATURAN_OWNED_KEYS]);
+      if (error) throw error;
+      if (data) {
+        const parsed: Record<string, string> = {};
+        data.forEach(item => {
+          if (item?.kunci) parsed[item.kunci] = String(item.nilai ?? '');
+        });
+        setSettings(prev => ({ ...prev, ...parsed }));
+        const remVal = parsed.fitur_remedial_aktif === 'true' ? 'true' : 'false';
+        localStorage.setItem('cbt_fitur_remedial_aktif', remVal);
+      }
+    } catch (err) {
+      console.error('Gagal memuat pengaturan:', err);
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   const simpanAkunAdmin = async () => {
@@ -318,32 +352,41 @@ export default function PengaturanPage() {
     }
   };
 
-  const simpanPengaturan = async () => {
-    // Jangan timpa kunci dinamis milik modul lain (remedial, paket meta, wali kelas)
-    const excludedKeys = new Set([
-      'remedial_config',
-      'paket_meta_config',
-      'jenis_ujian_list',
-      'akun_wali_kelas',
-    ]);
-    const excludedPrefixes = ['remedial_ai_soal_', 'remedial_res_', 'remedial_pres_'];
+  const handleToggleFiturRemedial = async (checked: boolean) => {
+    const prevVal = settings.fitur_remedial_aktif === 'true' ? 'true' : 'false';
+    const nextVal = checked ? 'true' : 'false';
+    setSettings(prev => ({ ...prev, fitur_remedial_aktif: nextVal }));
+    setIsSavingRemedialToggle(true);
+    setRemedialToggleStatus('idle');
+    try {
+      const { error } = await supabase
+        .from('pengaturan')
+        .upsert({ kunci: 'fitur_remedial_aktif', nilai: nextVal }, { onConflict: 'kunci' });
+      if (error) throw error;
 
-    const upsertData = Object.keys(settings)
-      .filter(
-        (kunci) =>
-          !excludedKeys.has(kunci) &&
-          !excludedPrefixes.some((pref) => kunci.startsWith(pref))
-      )
-      .map((kunci) => ({
+      localStorage.setItem('cbt_fitur_remedial_aktif', nextVal);
+      window.dispatchEvent(new Event('cbt_remedial_toggle'));
+      setRemedialToggleStatus('saved');
+    } catch (err: any) {
+      setSettings(prev => ({ ...prev, fitur_remedial_aktif: prevVal }));
+      setRemedialToggleStatus('error');
+      alert('Gagal menyimpan status fitur remedial: ' + (err?.message || 'Periksa koneksi database.'));
+    } finally {
+      setIsSavingRemedialToggle(false);
+    }
+  };
+
+  const simpanPengaturan = async () => {
+    setIsSavingSettings(true);
+    try {
+      const upsertData = PENGATURAN_OWNED_KEYS.map((kunci) => ({
         kunci,
-        nilai: settings[kunci],
+        nilai: String(settings[kunci] ?? ''),
       }));
 
-    const { error } = await supabase.from('pengaturan').upsert(upsertData, { onConflict: 'kunci' });
-    
-    if (error) {
-      alert('Gagal menyimpan pengaturan.');
-    } else {
+      const { error } = await supabase.from('pengaturan').upsert(upsertData, { onConflict: 'kunci' });
+      if (error) throw error;
+
       const appName = settings.nama_aplikasi?.trim() || 'CBT B-TEK';
       const appLogo = settings.logo_aplikasi?.trim() || '/logo.png';
       localStorage.setItem('cbt_app_name', appName);
@@ -364,6 +407,10 @@ export default function PengaturanPage() {
       window.dispatchEvent(new Event('cbt_settings_updated'));
       window.dispatchEvent(new Event('cbt_remedial_toggle'));
       alert('Pengaturan berhasil disimpan!');
+    } catch (err: any) {
+      alert('Gagal menyimpan pengaturan: ' + (err?.message || 'Periksa koneksi database.'));
+    } finally {
+      setIsSavingSettings(false);
     }
   };
 
@@ -1003,8 +1050,9 @@ export default function PengaturanPage() {
                 id="toggle-fitur-remedial"
                 type="checkbox"
                 checked={settings.fitur_remedial_aktif === 'true'}
-                onChange={(e) => handleChange('fitur_remedial_aktif', e.target.checked ? 'true' : 'false')}
-                className="mt-1 w-5 h-5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                disabled={isLoading || isSavingRemedialToggle}
+                onChange={(e) => handleToggleFiturRemedial(e.target.checked)}
+                className="mt-1 w-5 h-5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0 disabled:opacity-50"
               />
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1015,6 +1063,16 @@ export default function PengaturanPage() {
                     <Sparkles size={16} className="text-emerald-600" />
                     <span>Aktifkan Fitur &amp; Menu Remedial</span>
                   </label>
+                  {isSavingRemedialToggle && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                      Menyimpan...
+                    </span>
+                  )}
+                  {!isSavingRemedialToggle && remedialToggleStatus === 'saved' && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      Tersimpan Otomatis
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowRemedialInfoModal(true)}
@@ -1044,10 +1102,12 @@ export default function PengaturanPage() {
         </div>
 
         <button 
+          type="button"
           onClick={simpanPengaturan}
-          className="w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-4 rounded-lg shadow-lg text-lg flex justify-center items-center gap-2 mt-6 transition-transform active:scale-95"
+          disabled={isSavingSettings || isLoading}
+          className="w-full bg-gray-800 hover:bg-gray-900 disabled:opacity-60 text-white font-bold py-4 rounded-lg shadow-lg text-lg flex justify-center items-center gap-2 mt-6 transition-transform active:scale-95 cursor-pointer"
         >
-          <Save size={24} /> SIMPAN PENGATURAN
+          <Save size={24} /> {isSavingSettings ? 'MENYIMPAN PENGATURAN...' : 'SIMPAN PENGATURAN'}
         </button>
       </div>
 

@@ -55,7 +55,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
 
     const fetchConfig = async () => {
-      const { data } = await supabase.from('pengaturan').select('*');
+      const { data } = await supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .in('kunci', ['nama_aplikasi', 'logo_aplikasi', 'fitur_remedial_aktif']);
       if (data) {
         const nameItem = data.find((d: any) => d.kunci === 'nama_aplikasi');
         if (nameItem?.nilai) {
