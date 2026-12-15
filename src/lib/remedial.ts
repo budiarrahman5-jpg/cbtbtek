@@ -281,7 +281,8 @@ function parseRemedialResultsRows(rows: any[] | null | undefined): Record<string
 
 /**
  * Mengambil hasil remedial untuk satu paket atau semua paket sekaligus.
- * Return map berindeks `${paket_id}::${user_id}` agar lookup instan O(1).
+ * Mengambil daftar `kunci` terlebih dahulu lalu membaca `nilai` per batch kecil
+ * agar tahan terhadap baris besar (gambar base64) tanpa terkena statement timeout (57014).
  */
 export async function fetchRemedialResultsMap(
   paketId?: string
@@ -290,14 +291,57 @@ export async function fetchRemedialResultsMap(
     const pattern = paketId
       ? `${REMEDIAL_RES_PREFIX}${paketId}_%`
       : `${REMEDIAL_RES_PREFIX}%`;
-    const { data, error } = await supabase
+    const { data: keyRows, error: keyErr } = await supabase
       .from('pengaturan')
-      .select('kunci, nilai')
+      .select('kunci')
       .like('kunci', pattern)
       .limit(5000);
 
-    if (error) throw error;
-    return parseRemedialResultsRows(data);
+    if (keyErr) throw keyErr;
+
+    const keys = (keyRows || []).map((r: any) => r?.kunci).filter(Boolean) as string[];
+    if (keys.length === 0) return {};
+
+    const CHUNK_SIZE = 4;
+    const CONCURRENCY = 3;
+    const chunks: string[][] = [];
+    for (let i = 0; i < keys.length; i += CHUNK_SIZE) {
+      chunks.push(keys.slice(i, i + CHUNK_SIZE));
+    }
+
+    const combined: Record<string, RemedialStudentResult> = {};
+
+    const fetchChunk = async (chunkKeys: string[]) => {
+      const { data, error } = await supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .in('kunci', chunkKeys);
+
+      if (!error && data) {
+        Object.assign(combined, parseRemedialResultsRows(data));
+        return;
+      }
+
+      // Fallback satu per satu jika batch mengandung baris besar yang memicu timeout
+      for (const k of chunkKeys) {
+        try {
+          const { data: oneData } = await supabase
+            .from('pengaturan')
+            .select('kunci, nilai')
+            .eq('kunci', k)
+            .maybeSingle();
+          if (oneData) {
+            Object.assign(combined, parseRemedialResultsRows([oneData]));
+          }
+        } catch {}
+      }
+    };
+
+    for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+      await Promise.all(chunks.slice(i, i + CONCURRENCY).map(fetchChunk));
+    }
+
+    return combined;
   } catch (err) {
     console.warn('Gagal memuat hasil remedial:', err);
     return {};
@@ -497,4 +541,89 @@ export function convertMainSoalToRemedialItem(soal: any, noUrut: number): Remedi
     bobot: getSoalBobot(soal),
     pembahasan: '',
   };
+}
+
+/**
+ * Membuang HTML soal/gambar base64 berukuran besar sebelum menyimpan hasil remedial siswa
+ * ke tabel `pengaturan`. Soal asli (`orig_*`) akan otomatis di-hydrate dari tabel `soal`.
+ */
+export function compactRemedialItemsForStorage(items: RemedialAiSoalItem[]): RemedialAiSoalItem[] {
+  if (!Array.isArray(items)) return [];
+  const stripInlineDataImages = (html?: string) =>
+    html ? html.replace(/src\s*=\s*["']data:image\/[^"']+["']/gi, 'src=""') : html;
+
+  return items.map((item) => {
+    if (String(item.id || '').startsWith('orig_') && item.source_soal_id) {
+      return {
+        id: item.id,
+        source_soal_id: item.source_soal_id,
+        source_no: item.source_no,
+        kesulitan: item.kesulitan,
+        tipe: item.tipe,
+        pertanyaan: '',
+        kunci: item.kunci,
+        bobot: item.bobot,
+        pembahasan: item.pembahasan || '',
+      };
+    }
+    return {
+      ...item,
+      pertanyaan: stripInlineDataImages(item.pertanyaan) || '',
+      opsi_a: stripInlineDataImages(item.opsi_a),
+      opsi_b: stripInlineDataImages(item.opsi_b),
+      opsi_c: stripInlineDataImages(item.opsi_c),
+      opsi_d: stripInlineDataImages(item.opsi_d),
+      opsi_e: stripInlineDataImages(item.opsi_e),
+    };
+  });
+}
+
+/**
+ * Melengkapi kembali isi `pertanyaan` & `opsi_*` dari bank soal utama / bank AI jika
+ * item hasil remedial tersimpan dalam bentuk ringkas (compact).
+ */
+export function hydrateRemedialItem(
+  item: RemedialAiSoalItem,
+  mainSoal: any[],
+  aiBank: RemedialAiSoalItem[] = []
+): RemedialAiSoalItem {
+  if (!item) return item;
+  if (item.pertanyaan && item.pertanyaan.trim().length > 0) return item;
+
+  const mainMatch = item.source_soal_id
+    ? mainSoal.find((s) => s.id === item.source_soal_id)
+    : undefined;
+  if (mainMatch) {
+    return {
+      ...convertMainSoalToRemedialItem(mainMatch, item.source_no),
+      ...item,
+      pertanyaan: mainMatch.pertanyaan || '',
+      opsi_a: mainMatch.opsi_a || '',
+      opsi_b: mainMatch.opsi_b || '',
+      opsi_c: mainMatch.opsi_c || '',
+      opsi_d: mainMatch.opsi_d || '',
+      opsi_e: mainMatch.opsi_e || '',
+      kunci: item.kunci || mainMatch.kunci || '',
+      bobot: item.bobot || getSoalBobot(mainMatch),
+    };
+  }
+
+  const aiMatch =
+    aiBank.find((a) => a.id === item.id) ||
+    (item.source_soal_id ? aiBank.find((a) => a.source_soal_id === item.source_soal_id) : undefined) ||
+    (item.source_no ? aiBank.find((a) => a.source_no === item.source_no) : undefined);
+  if (aiMatch) {
+    return {
+      ...aiMatch,
+      ...item,
+      pertanyaan: aiMatch.pertanyaan || '',
+      opsi_a: aiMatch.opsi_a || '',
+      opsi_b: aiMatch.opsi_b || '',
+      opsi_c: aiMatch.opsi_c || '',
+      opsi_d: aiMatch.opsi_d || '',
+      opsi_e: aiMatch.opsi_e || '',
+    };
+  }
+
+  return item;
 }

@@ -957,7 +957,19 @@ export default function UjianPage() {
     }
 
     const fetchConfig = async () => {
-      const { data } = await supabase.from('pengaturan').select('*');
+      const { data } = await supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .in('kunci', [
+          'proteksi_layar',
+          'kode_buka_blokir',
+          'tampil_nilai',
+          'mode_review',
+          'proteksi_siswa_list',
+          'exambro_keywords',
+          'nama_aplikasi',
+          'logo_aplikasi',
+        ]);
       if (data) {
         const pl = data.find((d: any) => d.kunci === 'proteksi_layar');
         if (pl) setProteksiLayar(pl.nilai);

@@ -13,6 +13,7 @@ import {
 import {
   DEFAULT_REMEDIAL_CONFIG,
   computeNilaiRemedialAkhir,
+  compactRemedialItemsForStorage,
   convertMainSoalToRemedialItem,
   fetchFiturRemedialAktif,
   fetchRemedialAiSoal,
@@ -20,6 +21,7 @@ import {
   fetchRemedialResultsForStudent,
   getRemedialPaketSetting,
   hitungSkorSatuSoal,
+  hydrateRemedialItem,
   isSoalJawabanSempurna,
   saveRemedialStudentResult,
   updateRemedialPresence,
@@ -56,6 +58,7 @@ type Stage = 'loading' | 'disabled' | 'login' | 'waiting' | 'countdown' | 'revea
 interface PaketBundle {
   paket: any;
   mainSoal: any[];
+  aiBank: RemedialAiSoalItem[];
   hasilUtama: any | null;
   nilaiUtama: number;
   jumlahBenarUtama: number;
@@ -566,6 +569,7 @@ export default function RemedialStudentPage() {
           built.push({
             paket: pObj,
             mainSoal,
+            aiBank,
             hasilUtama: bestHasil,
             nilaiUtama,
             jumlahBenarUtama: benarCount,
@@ -632,7 +636,7 @@ export default function RemedialStudentPage() {
     };
 
     checkStart();
-    const timer = setInterval(checkStart, 2200);
+    const timer = setInterval(checkStart, 4000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -689,7 +693,7 @@ export default function RemedialStudentPage() {
       const wrongSet = new Set(res.remaining_wrong_ids);
       const matched = pool.filter((q) => wrongSet.has(q.id));
       if (matched.length > 0 || res.remaining_wrong_ids.length === 0) {
-        return matched;
+        return matched.map((q) => hydrateRemedialItem(q, b.mainSoal, b.aiBank));
       }
       // Fallback jika pool bergeser (misal bank AI berubah): cocokkan lewat source_soal_id / source_no
       const prevItems = [...(res.all_remedial_items || []), ...(res.soal_dikerjakan || [])];
@@ -701,16 +705,18 @@ export default function RemedialStudentPage() {
           (q.source_soal_id && wrongSourceIds.has(q.source_soal_id)) ||
           (q.source_no && wrongNos.has(q.source_no))
       );
-      return fallbackMatched;
+      return fallbackMatched.map((q) => hydrateRemedialItem(q, b.mainSoal, b.aiBank));
     }
 
     // Fallback untuk data remedial lama yang belum menyimpan remaining_wrong_ids
     const ansMap = res.all_jawaban_remedial || res.jawaban_remedial || {};
     const egMap = res.all_essay_grades || res.essay_grades || {};
-    return pool.filter((q) => {
-      if (q.tipe === 'Essay') return !egMap[q.id]?.is_benar;
-      return !isSoalJawabanSempurna(q, ansMap[q.id]);
-    });
+    return pool
+      .filter((q) => {
+        if (q.tipe === 'Essay') return !egMap[q.id]?.is_benar;
+        return !isSoalJawabanSempurna(q, ansMap[q.id]);
+      })
+      .map((q) => hydrateRemedialItem(q, b.mainSoal, b.aiBank));
   };
 
   const canStudentRetry = (b: PaketBundle): boolean => {
@@ -1053,10 +1059,10 @@ export default function RemedialStudentPage() {
         kkm: config.kkm,
         is_remedial_required: activeBundle.nilaiUtama < config.kkm,
         mode_dikerjakan: activeBundle.modeToWork,
-        soal_dikerjakan: soalToWork,
+        soal_dikerjakan: compactRemedialItemsForStorage(soalToWork),
         jawaban_remedial: answers,
         essay_grades: essayGrades,
-        all_remedial_items: allRemedialItems,
+        all_remedial_items: compactRemedialItemsForStorage(allRemedialItems),
         all_jawaban_remedial: mergedAnswers,
         all_essay_grades: mergedEssayGrades,
         cumulative_source_scores: baseCumulativeScores,
@@ -2063,10 +2069,11 @@ export default function RemedialStudentPage() {
   if (stage === 'review' && activeBundle) {
     const savedRes = activeBundle.savedResult;
     const detailUtama = activeBundle.hasilUtama?.detail_jawaban || {};
-    const remedialQuestions =
+    const remedialQuestions = (
       (Array.isArray(savedRes?.all_remedial_items) && savedRes.all_remedial_items.length > 0
         ? savedRes.all_remedial_items
-        : savedRes?.soal_dikerjakan) || [];
+        : savedRes?.soal_dikerjakan) || []
+    ).map((q) => hydrateRemedialItem(q, activeBundle.mainSoal, activeBundle.aiBank));
     const remedialAnswers = savedRes?.all_jawaban_remedial || savedRes?.jawaban_remedial || {};
     const remedialEssayGrades = savedRes?.all_essay_grades || savedRes?.essay_grades || {};
 

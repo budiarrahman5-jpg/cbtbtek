@@ -44,7 +44,7 @@ export default function TesLoginPage() {
     const fetchInit = async () => {
       try {
         const [{ data: pengData }, { data: kData, error: kErr }] = await Promise.all([
-          supabase.from('pengaturan').select('*'),
+          supabase.from('pengaturan').select('kunci, nilai').in('kunci', ['nama_aplikasi', 'logo_aplikasi']),
           supabase.from('kelas').select('id, nama_kelas').order('nama_kelas', { ascending: true })
         ]);
 

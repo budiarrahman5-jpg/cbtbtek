@@ -463,7 +463,10 @@ export default function HasilUjianPage() {
     }
 
     const [{ data: pengData }, remMap] = await Promise.all([
-      supabase.from('pengaturan').select('*'),
+      supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .in('kunci', ['nama_aplikasi', 'nilai_kkm', 'fitur_remedial_aktif']),
       fetchRemedialResultsMap(),
     ]);
     if (pengData) {
@@ -515,7 +518,7 @@ export default function HasilUjianPage() {
       query = query.in('users.kelas_id', allowedKelasIds);
     }
 
-    let { data } = await query;
+    let { data } = await query.limit(5000);
     data = filterDemoData(data, 'hasil');
     if (data) setHasil(data);
     setIsLoading(false);
@@ -838,7 +841,8 @@ export default function HasilUjianPage() {
         const skorAkhir = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
         
         if (h.skor_akhir !== skorAkhir) {
-           await supabase.from('hasil').update({ skor_akhir: skorAkhir }).eq('id', h.id);
+           const { error: updErr } = await supabase.from('hasil').update({ skor_akhir: skorAkhir }).eq('id', h.id);
+           if (updErr) throw updErr;
         }
       }
       
@@ -981,16 +985,18 @@ export default function HasilUjianPage() {
 
       const finalSkor = totalSkorMaks > 0 ? roundBobot((totalSkorBenar / totalSkorMaks) * 100, 2) : 0;
 
-      await supabase.from('hasil')
+      const { error: saveErr } = await supabase
+        .from('hasil')
         .update({ skor_akhir: finalSkor, detail_jawaban: jawaban, status_koreksi: 'Selesai' })
         .eq('id', modalKoreksi.data.id);
-        
+      if (saveErr) throw saveErr;
+
       alert(`Nilai berhasil disimpan! Skor akhir dikalkulasi menjadi: ${formatBobot(finalSkor)}`);
       setModalKoreksi({ isOpen: false, data: null, soalList: [] });
       fetchHasil();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      alert('Gagal menyimpan nilai.');
+      alert('Gagal menyimpan nilai: ' + (err?.message || 'Periksa koneksi database.'));
     }
     setIsSavingKoreksi(false);
   };
@@ -1000,14 +1006,16 @@ export default function HasilUjianPage() {
     if (!confirm(`Yakin ingin mereset hasil ujian "${namaPaket}" untuk siswa ${hasilRow.users?.nama}?\n\n• Hanya nilai paket "${namaPaket}" yang akan dihapus agar siswa dapat mengulang.\n• Nilai ujian paket mata pelajaran lain TETAP AMAN dan tidak akan terhapus.`)) return;
 
     try {
-      await supabase.from('hasil').delete().eq('id', hasilRow.id);
-      await supabase.from('users').update({ 
+      const { error: delErr } = await supabase.from('hasil').delete().eq('id', hasilRow.id);
+      if (delErr) throw delErr;
+      const { error: usrErr } = await supabase.from('users').update({
         status_ujian: 'Belum Ujian', 
         status_login: '0',
         paket_aktif_id: null,
         jawaban_sementara: {},
         sisa_waktu: null
       }).eq('id', hasilRow.user_id);
+      if (usrErr) throw usrErr;
       
       alert(`✅ Hasil ujian paket "${namaPaket}" untuk siswa ${hasilRow.users?.nama} berhasil direset! Siswa dapat mengulang ujian paket ini.`);
       fetchHasil();
@@ -1021,7 +1029,8 @@ export default function HasilUjianPage() {
     if (!confirm(`Reset cheat count untuk ${hasilRow.users?.nama}?`)) return;
 
     try {
-      await supabase.from('hasil').update({ cheat_count: 0 }).eq('id', hasilRow.id);
+      const { error: cheatErr } = await supabase.from('hasil').update({ cheat_count: 0 }).eq('id', hasilRow.id);
+      if (cheatErr) throw cheatErr;
       alert('Cheat count berhasil direset!');
       fetchHasil();
     } catch (err) {

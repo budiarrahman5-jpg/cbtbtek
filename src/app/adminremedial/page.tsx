@@ -191,13 +191,16 @@ export default function AdminRemedialPage() {
     return () => clearInterval(timer);
   }, [config.event_status, config.countdown_start_at, config.countdown_seconds]);
 
-  // Auto-refresh pantauan live setiap 4 detik saat di tab Kontrol atau Pantau
+  // Auto-refresh kehadiran siswa setiap 8 detik saat di tab Kontrol atau Pantau (tanpa menarik ulang seluruh JSON hasil remedial)
   useEffect(() => {
     if (isCheckingAuth) return;
     if (activeTab !== 'kontrol' && activeTab !== 'pantau') return;
-    const interval = setInterval(() => {
-      refreshMonitorData(true);
-    }, 4000);
+    const interval = setInterval(async () => {
+      try {
+        const pres = await fetchRemedialPresenceList();
+        setPresenceList(pres);
+      } catch {}
+    }, 8000);
     return () => clearInterval(interval);
   }, [isCheckingAuth, activeTab]);
 

@@ -199,7 +199,10 @@ export default function KelolaSiswaPage() {
 
     // Fetch Pengaturan Logo, Nama Sekolah, dan Foto Siswa
     try {
-      const { data: dataSetting } = await supabase.from('pengaturan').select('*');
+      const { data: dataSetting } = await supabase
+        .from('pengaturan')
+        .select('kunci, nilai')
+        .or('kunci.in.(nama_aplikasi,logo_aplikasi),kunci.like.foto_siswa_%');
       if (dataSetting) {
         const settingObj: Record<string, string> = {};
         const fotoMap: Record<string, string> = {};
