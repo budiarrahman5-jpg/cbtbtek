@@ -265,6 +265,20 @@ export async function deleteRemedialStudentResult(paketId: string, userId: strin
   return supabase.from('pengaturan').delete().eq('kunci', key);
 }
 
+function parseRemedialResultsRows(rows: any[] | null | undefined): Record<string, RemedialStudentResult> {
+  const map: Record<string, RemedialStudentResult> = {};
+  (rows || []).forEach((row: any) => {
+    if (!row?.nilai) return;
+    try {
+      const parsed: RemedialStudentResult = JSON.parse(row.nilai);
+      if (parsed && parsed.paket_id && parsed.user_id) {
+        map[`${parsed.paket_id}::${parsed.user_id}`] = parsed;
+      }
+    } catch {}
+  });
+  return map;
+}
+
 /**
  * Mengambil hasil remedial untuk satu paket atau semua paket sekaligus.
  * Return map berindeks `${paket_id}::${user_id}` agar lookup instan O(1).
@@ -276,24 +290,40 @@ export async function fetchRemedialResultsMap(
     const pattern = paketId
       ? `${REMEDIAL_RES_PREFIX}${paketId}_%`
       : `${REMEDIAL_RES_PREFIX}%`;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('pengaturan')
       .select('kunci, nilai')
-      .like('kunci', pattern);
+      .like('kunci', pattern)
+      .limit(5000);
 
-    const map: Record<string, RemedialStudentResult> = {};
-    (data || []).forEach((row: any) => {
-      if (!row?.nilai) return;
-      try {
-        const parsed: RemedialStudentResult = JSON.parse(row.nilai);
-        if (parsed && parsed.paket_id && parsed.user_id) {
-          map[`${parsed.paket_id}::${parsed.user_id}`] = parsed;
-        }
-      } catch {}
-    });
-    return map;
+    if (error) throw error;
+    return parseRemedialResultsRows(data);
   } catch (err) {
     console.warn('Gagal memuat hasil remedial:', err);
+    return {};
+  }
+}
+
+/**
+ * Mengambil hasil remedial khusus untuk 1 siswa pada daftar paket tertentu
+ * (lookup langsung berdasarkan primary key `kunci`, anti-limit 1000 baris).
+ */
+export async function fetchRemedialResultsForStudent(
+  userId: string,
+  paketIds: string[]
+): Promise<Record<string, RemedialStudentResult>> {
+  if (!userId || !Array.isArray(paketIds) || paketIds.length === 0) return {};
+  try {
+    const keys = paketIds.map((pid) => `${REMEDIAL_RES_PREFIX}${pid}_${userId}`);
+    const { data, error } = await supabase
+      .from('pengaturan')
+      .select('kunci, nilai')
+      .in('kunci', keys);
+
+    if (error) throw error;
+    return parseRemedialResultsRows(data);
+  } catch (err) {
+    console.warn('Gagal memuat hasil remedial siswa:', err);
     return {};
   }
 }

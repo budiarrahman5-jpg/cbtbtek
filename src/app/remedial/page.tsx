@@ -17,7 +17,7 @@ import {
   fetchFiturRemedialAktif,
   fetchRemedialAiSoal,
   fetchRemedialConfig,
-  fetchRemedialResultsMap,
+  fetchRemedialResultsForStudent,
   getRemedialPaketSetting,
   hitungSkorSatuSoal,
   isSoalJawabanSempurna,
@@ -95,6 +95,60 @@ function playCelebrationFanfare() {
   setTimeout(() => playTone(659.25, 0.14, 'triangle', 0.1), 110); // E5
   setTimeout(() => playTone(783.99, 0.18, 'triangle', 0.1), 220); // G5
   setTimeout(() => playTone(1046.5, 0.35, 'triangle', 0.12), 340); // C6
+}
+
+function parseDetailJawaban(raw: any): Record<string, any> {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' ? raw : {};
+}
+
+async function fetchMainSoalForPaket(paketId: string): Promise<any[]> {
+  const { data: psRows, error: psErr } = await supabase
+    .from('paket_soal')
+    .select('soal(*)')
+    .eq('paket_id', paketId)
+    .order('created_at', { ascending: true });
+
+  if (!psErr && Array.isArray(psRows) && psRows.length > 0) {
+    const joined = normalizeSoalList(psRows.map((r: any) => r.soal).filter(Boolean));
+    if (joined.length > 0) return joined;
+  }
+
+  // Fallback: ambil soal_id dulu lalu query tabel soal langsung (tahan relasi join bermasalah)
+  const { data: idRows, error: idErr } = await supabase
+    .from('paket_soal')
+    .select('soal_id')
+    .eq('paket_id', paketId)
+    .order('created_at', { ascending: true });
+
+  if (idErr) {
+    throw idErr;
+  }
+  if (psErr && (!idRows || idRows.length === 0)) {
+    throw psErr;
+  }
+
+  const soalIds = (idRows || []).map((r: any) => r.soal_id).filter(Boolean);
+  if (soalIds.length === 0) return [];
+
+  const { data: soalRows, error: soalErr } = await supabase
+    .from('soal')
+    .select('*')
+    .in('id', soalIds);
+
+  if (soalErr) throw soalErr;
+
+  const byId = new Map((soalRows || []).map((s: any) => [s.id, s]));
+  const ordered = soalIds.map((id: string) => byId.get(id)).filter(Boolean);
+  return normalizeSoalList(ordered);
 }
 
 // Komponen Konfeti Meriah Pure Canvas (Zero Dependency)
@@ -202,6 +256,7 @@ export default function RemedialStudentPage() {
   // Bundles of active packages & scores
   const [bundles, setBundles] = useState<PaketBundle[]>([]);
   const [isLoadingBundles, setIsLoadingBundles] = useState(false);
+  const [bundleLoadError, setBundleLoadError] = useState('');
 
   // Active working / review package
   const [activeBundlePaketId, setActiveBundlePaketId] = useState<string>('');
@@ -384,6 +439,7 @@ export default function RemedialStudentPage() {
     async (stu: any, cfg: RemedialConfig) => {
       if (!stu?.id) return;
       setIsLoadingBundles(true);
+      setBundleLoadError('');
       try {
         const paketIds = cfg.active_paket_ids || [];
         if (paketIds.length === 0) {
@@ -391,15 +447,22 @@ export default function RemedialStudentPage() {
           return;
         }
 
-        const [{ data: paketRows }, { data: hasilRows }, remedialMap] = await Promise.all([
+        const [
+          { data: paketRows, error: paketErr },
+          { data: hasilRows, error: hasilErr },
+          remedialMap,
+        ] = await Promise.all([
           supabase.from('paket').select('*').in('id', paketIds),
           supabase
             .from('hasil')
             .select('id, paket_id, skor_akhir, detail_jawaban, created_at')
             .eq('user_id', stu.id)
             .in('paket_id', paketIds),
-          fetchRemedialResultsMap(),
+          fetchRemedialResultsForStudent(stu.id, paketIds),
         ]);
+
+        if (paketErr) throw paketErr;
+        if (hasilErr) throw hasilErr;
 
         const built: PaketBundle[] = [];
 
@@ -407,20 +470,24 @@ export default function RemedialStudentPage() {
           const pObj = (paketRows || []).find((p: any) => p.id === pid);
           if (!pObj) continue;
 
-          const [{ data: psRows }, aiBank] = await Promise.all([
-            supabase.from('paket_soal').select('soal(*)').eq('paket_id', pid),
+          const [mainSoal, aiBank] = await Promise.all([
+            fetchMainSoalForPaket(pid),
             fetchRemedialAiSoal(pid),
           ]);
 
-          const mainSoal = normalizeSoalList((psRows || []).map((r: any) => r.soal).filter(Boolean));
-
-          // Ambil hasil ujian terbaik siswa untuk paket ini
+          // Ambil hasil ujian terbaik siswa untuk paket ini (prioritaskan skor tertinggi & detail_jawaban terisi)
           const matchingHasil = (hasilRows || []).filter((h: any) => h.paket_id === pid);
           const bestHasil =
-            matchingHasil.sort((a: any, b: any) => (b.skor_akhir ?? 0) - (a.skor_akhir ?? 0))[0] ||
-            null;
+            matchingHasil.sort((a: any, b: any) => {
+              const scoreDiff = (b.skor_akhir ?? 0) - (a.skor_akhir ?? 0);
+              if (scoreDiff !== 0) return scoreDiff;
+              const lenB = Object.keys(parseDetailJawaban(b.detail_jawaban)).length;
+              const lenA = Object.keys(parseDetailJawaban(a.detail_jawaban)).length;
+              if (lenB !== lenA) return lenB - lenA;
+              return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+            })[0] || null;
 
-          const detailJwb = bestHasil?.detail_jawaban || {};
+          const detailJwb = parseDetailJawaban(bestHasil?.detail_jawaban);
           const nilaiUtama = bestHasil ? roundBobot(bestHasil.skor_akhir ?? 0, 2) : 0;
 
           let benarCount = 0;
@@ -478,10 +545,23 @@ export default function RemedialStudentPage() {
                 modeToWork = 'salah_asli';
                 remedialItemsToWork = wrongMainItems;
               }
+
+              // Pengaman: jangan sampai siswa remedial (< KKM) mendapat 0 soal jika ada soal salah
+              if (remedialItemsToWork.length === 0 && wrongMainItems.length > 0) {
+                remedialItemsToWork = wrongMainItems;
+              }
             }
           }
 
-          const savedResult = remedialMap[`${pid}::${stu.id}`] || null;
+          const rawSaved = remedialMap[`${pid}::${stu.id}`] || null;
+          // Auto-heal jika hasil lama tersimpan 0 soal ('sempurna') padahal siswa memiliki soal salah
+          const savedResult =
+            rawSaved &&
+            rawSaved.mode_dikerjakan === 'sempurna' &&
+            (rawSaved.jumlah_soal_remedial || 0) === 0 &&
+            wrongMainItems.length > 0
+              ? null
+              : rawSaved;
 
           built.push({
             paket: pObj,
@@ -498,14 +578,22 @@ export default function RemedialStudentPage() {
         }
 
         setBundles(built);
-      } catch (err) {
+      } catch (err: any) {
         console.error('Gagal memuat paket remedial siswa:', err);
+        setBundleLoadError(err?.message || 'Gagal memuat data soal dan nilai. Tekan Muat Ulang untuk mencoba lagi.');
       } finally {
         setIsLoadingBundles(false);
       }
     },
     []
   );
+
+  const refreshBundlesWithLatestConfig = useCallback(async () => {
+    if (!student) return;
+    const latestCfg = await fetchRemedialConfig();
+    setConfig(latestCfg);
+    await loadStudentBundles(student, latestCfg);
+  }, [student, loadStudentBundles]);
 
   // Polling live di ruang tunggu (menunggu tombol START di /adminremedial)
   useEffect(() => {
@@ -599,7 +687,21 @@ export default function RemedialStudentPage() {
 
     if (Array.isArray(res.remaining_wrong_ids)) {
       const wrongSet = new Set(res.remaining_wrong_ids);
-      return pool.filter((q) => wrongSet.has(q.id));
+      const matched = pool.filter((q) => wrongSet.has(q.id));
+      if (matched.length > 0 || res.remaining_wrong_ids.length === 0) {
+        return matched;
+      }
+      // Fallback jika pool bergeser (misal bank AI berubah): cocokkan lewat source_soal_id / source_no
+      const prevItems = [...(res.all_remedial_items || []), ...(res.soal_dikerjakan || [])];
+      const wrongItemsPrev = prevItems.filter((q) => wrongSet.has(q.id));
+      const wrongSourceIds = new Set(wrongItemsPrev.map((q) => q.source_soal_id).filter(Boolean));
+      const wrongNos = new Set(wrongItemsPrev.map((q) => q.source_no).filter(Boolean));
+      const fallbackMatched = b.remedialItemsToWork.filter(
+        (q) =>
+          (q.source_soal_id && wrongSourceIds.has(q.source_soal_id)) ||
+          (q.source_no && wrongNos.has(q.source_no))
+      );
+      return fallbackMatched;
     }
 
     // Fallback untuk data remedial lama yang belum menyimpan remaining_wrong_ids
@@ -677,6 +779,17 @@ export default function RemedialStudentPage() {
     }
 
     if (bundle.modeToWork === 'sempurna' || bundle.remedialItemsToWork.length === 0) {
+      // Pengaman: jangan simpan hasil 'sempurna' (0 soal) bila soal paket gagal termuat atau siswa belum KKM / masih punya soal salah
+      if (
+        bundle.mainSoal.length === 0 ||
+        bundle.nilaiUtama < config.kkm ||
+        bundle.wrongMainItems.length > 0
+      ) {
+        await refreshBundlesWithLatestConfig();
+        alert('Daftar soal salah belum termuat sempurna. Data baru saja dimuat ulang, silakan klik Mulai Remedial lagi.');
+        return;
+      }
+
       const res: RemedialStudentResult = {
         user_id: student.id,
         nama: student.nama,
@@ -1331,7 +1444,7 @@ export default function RemedialStudentPage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => loadStudentBundles(student, config)}
+                onClick={refreshBundlesWithLatestConfig}
                 className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
                 title="Segarkan Data"
               >
@@ -1354,6 +1467,18 @@ export default function RemedialStudentPage() {
             <div className="bg-white rounded-3xl p-12 text-center shadow-xl">
               <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
               <p className="font-bold text-slate-500 animate-pulse">Membuka rincian nilai &amp; soal remedialmu...</p>
+            </div>
+          ) : bundleLoadError ? (
+            <div className="bg-white rounded-3xl p-10 text-center shadow-xl space-y-3 border border-rose-200">
+              <p className="font-extrabold text-rose-700">Gagal Memuat Daftar Soal Remedial</p>
+              <p className="text-xs text-slate-600">{bundleLoadError}</p>
+              <button
+                type="button"
+                onClick={refreshBundlesWithLatestConfig}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs cursor-pointer"
+              >
+                <RefreshCw size={14} /> Muat Ulang Soal
+              </button>
             </div>
           ) : bundles.length === 0 ? (
             <div className="bg-white rounded-3xl p-12 text-center shadow-xl space-y-2">

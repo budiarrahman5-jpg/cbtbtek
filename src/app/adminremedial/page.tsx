@@ -215,7 +215,11 @@ export default function AdminRemedialPage() {
     setIsLoadingSourceSoal(true);
     try {
       const [{ data: psData }, savedAi] = await Promise.all([
-        supabase.from('paket_soal').select('soal(*)').eq('paket_id', paketId),
+        supabase
+          .from('paket_soal')
+          .select('soal(*)')
+          .eq('paket_id', paketId)
+          .order('created_at', { ascending: true }),
         fetchRemedialAiSoal(paketId),
       ]);
       const normalized = normalizeSoalList((psData || []).map((d: any) => d.soal).filter(Boolean));
