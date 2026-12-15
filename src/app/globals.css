@@ -97,3 +97,80 @@ body {
   word-wrap: normal !important;
   hyphens: none !important;
 }
+
+/* Stage Animasi Peringkat 1-10 (/adminremedial) */
+@keyframes stageRankSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.94);
+    filter: blur(4px);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.02);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes stagePodiumPop {
+  0% {
+    opacity: 0;
+    transform: translateY(40px) scale(0.78);
+    filter: blur(6px);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.05);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes stageCountdownPop {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes stageSpotlightGlow {
+  0%, 100% {
+    box-shadow: 0 0 28px rgba(250, 204, 21, 0.32), 0 18px 40px rgba(0, 0, 0, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 46px rgba(250, 204, 21, 0.58), 0 20px 46px rgba(0, 0, 0, 0.5);
+  }
+}
+
+.animate-stage-rank-in {
+  animation: stageRankSlideIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-stage-podium-pop {
+  animation: stagePodiumPop 0.68s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-stage-countdown {
+  animation: stageCountdownPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-stage-spotlight {
+  animation: stageSpotlightGlow 2.4s ease-in-out infinite;
+}

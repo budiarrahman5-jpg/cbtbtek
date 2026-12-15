@@ -51,6 +51,7 @@ import {
   Info,
 } from 'lucide-react';
 import clsx from 'clsx';
+import TopTenLeaderboardStage, { unlockStageAudio } from '@/components/TopTenLeaderboardStage';
 
 type AdminTab = 'kontrol' | 'ai_soal' | 'pantau';
 
@@ -70,8 +71,12 @@ export default function AdminRemedialPage() {
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // Live countdown preview pada layar admin
+  // Live countdown preview & Panggung Peringkat 1-10 pada layar admin
   const [adminCountdownLeft, setAdminCountdownLeft] = useState(0);
+  const [stagePaketId, setStagePaketId] = useState('');
+  const [isTopTenStageOpen, setIsTopTenStageOpen] = useState(false);
+  const [stageRevealKey, setStageRevealKey] = useState(0);
+  const [skipStageCountdown, setSkipStageCountdown] = useState(false);
 
   // Tab 2: Mode Soal & Generator AI per Paket
   const [aiPaketId, setAiPaketId] = useState('');
@@ -163,6 +168,7 @@ export default function AdminRemedialPage() {
       if (defaultPaket) {
         setAiPaketId(defaultPaket);
         setMonitorPaketId(defaultPaket);
+        setStagePaketId(defaultPaket);
       }
     } catch (err) {
       console.error('Gagal memuat data /adminremedial:', err);
@@ -270,25 +276,51 @@ export default function AdminRemedialPage() {
     }
   };
 
+  const activePaketOptions = useMemo(
+    () => paketList.filter((p) => config.active_paket_ids.includes(p.id)),
+    [paketList, config.active_paket_ids]
+  );
+
+  // Pastikan pilihan mapel panggung Top 10 selalu sinkron dengan paket aktif yang dipilih
+  useEffect(() => {
+    if (activePaketOptions.length === 0) return;
+    if (!stagePaketId || !activePaketOptions.some((p) => p.id === stagePaketId)) {
+      setStagePaketId(activePaketOptions[0].id);
+    }
+  }, [activePaketOptions, stagePaketId]);
+
   const handleStartEvent = async () => {
     if (config.active_paket_ids.length === 0) {
       alert('Pilih minimal 1 Paket Ujian yang ingin dibuka pada sesi remedial terlebih dahulu!');
       return;
     }
+    unlockStageAudio();
     if (
       !confirm(
-        `🚀 MULAI PEMBUKAAN NILAI SERENTAK?\n\nLayar seluruh siswa yang sedang membuka halaman /remedial akan langsung menjalankan hitungan mundur ${config.countdown_seconds || 10} detik, lalu membuka nilai dengan efek meriah dan menampilkan paket remedial.`
+        `🚀 MULAI PEMBUKAAN NILAI SERENTAK?\n\nLayar seluruh siswa yang sedang membuka halaman /remedial akan langsung menjalankan hitungan mundur ${config.countdown_seconds || 10} detik, lalu membuka nilai dengan efek meriah.\n\nLayar panggung admin juga akan menampilkan animasi Peringkat 1–10 untuk mata pelajaran terpilih.`
       )
     ) {
       return;
     }
+    unlockStageAudio();
+    const targetPaketId =
+      stagePaketId && config.active_paket_ids.includes(stagePaketId)
+        ? stagePaketId
+        : config.active_paket_ids[0];
+    setStagePaketId(targetPaketId);
+    setSkipStageCountdown(false);
+
     const nextCfg: RemedialConfig = {
       ...config,
       event_status: 'started',
       countdown_seconds: 10,
       countdown_start_at: Date.now(),
     };
-    await persistConfig(nextCfg);
+    const ok = await persistConfig(nextCfg);
+    if (ok) {
+      setStageRevealKey((k) => k + 1);
+      setIsTopTenStageOpen(true);
+    }
   };
 
   const handleResetEventToWaiting = async (clearPresence = false) => {
@@ -299,6 +331,8 @@ export default function AdminRemedialPage() {
     ) {
       return;
     }
+    setIsTopTenStageOpen(false);
+    setSkipStageCountdown(false);
     const nextCfg: RemedialConfig = {
       ...config,
       event_status: 'waiting',
@@ -834,7 +868,29 @@ export default function AdminRemedialPage() {
                   )}
                 </div>
 
-                <div className="space-y-2.5">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wider text-indigo-200 mb-1.5">
+                      Mata Pelajaran untuk Layar Peringkat 1–10
+                    </label>
+                    <select
+                      value={stagePaketId}
+                      onChange={(e) => setStagePaketId(e.target.value)}
+                      disabled={activePaketOptions.length === 0}
+                      className="w-full rounded-xl bg-slate-950/70 border border-indigo-400/40 px-3 py-2.5 text-xs sm:text-sm font-bold text-white outline-none focus:border-emerald-400 cursor-pointer disabled:opacity-50"
+                    >
+                      {activePaketOptions.length === 0 ? (
+                        <option value="">-- Pilih paket aktif di sebelah kanan dulu --</option>
+                      ) : (
+                        activePaketOptions.map((p) => (
+                          <option key={p.id} value={p.id} className="bg-slate-900 text-white">
+                            {p.nama_paket}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleStartEvent}
@@ -850,15 +906,32 @@ export default function AdminRemedialPage() {
                   </button>
 
                   {config.event_status === 'started' && (
-                    <button
-                      type="button"
-                      onClick={() => handleResetEventToWaiting(false)}
-                      disabled={isSavingConfig}
-                      className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
-                    >
-                      <RefreshCw size={14} />
-                      <span>Kembali ke Ruang Tunggu (Tutup Pembukaan)</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          unlockStageAudio();
+                          setSkipStageCountdown(false);
+                          setStageRevealKey((k) => k + 1);
+                          setIsTopTenStageOpen(true);
+                        }}
+                        disabled={activePaketOptions.length === 0}
+                        className="w-full py-2.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Trophy size={15} />
+                        <span>Tampilkan Layar Peringkat 1–10</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleResetEventToWaiting(false)}
+                        disabled={isSavingConfig}
+                        className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <RefreshCw size={14} />
+                        <span>Kembali ke Ruang Tunggu (Tutup Pembukaan)</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1861,6 +1934,25 @@ export default function AdminRemedialPage() {
           </div>
         )}
       </main>
+
+      <TopTenLeaderboardStage
+        isOpen={isTopTenStageOpen}
+        onClose={() => setIsTopTenStageOpen(false)}
+        paketOptions={activePaketOptions.length > 0 ? activePaketOptions : paketList}
+        selectedPaketId={stagePaketId}
+        onSelectPaketId={(id) => {
+          setStagePaketId(id);
+          setStageRevealKey((k) => k + 1);
+        }}
+        kelasList={kelasList}
+        allowedKelasIds={config.allowed_kelas_ids}
+        kkm={config.kkm}
+        countdownLeft={skipStageCountdown ? 0 : adminCountdownLeft}
+        appName={appName}
+        appLogo={appLogo}
+        revealTriggerKey={stageRevealKey}
+        onSkipCountdown={() => setSkipStageCountdown(true)}
+      />
     </div>
   );
 }
