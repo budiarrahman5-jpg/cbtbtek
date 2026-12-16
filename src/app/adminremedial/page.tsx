@@ -15,6 +15,7 @@ import {
   fetchRemedialAiSoal,
   fetchRemedialConfig,
   fetchRemedialPresenceList,
+  fetchRemedialResultKeysCount,
   fetchRemedialResultsMap,
   getRemedialPaketSetting,
   saveRemedialAiSoal,
@@ -98,9 +99,12 @@ export default function AdminRemedialPage() {
   // Tab 3: Pantau Live & Hasil Remedial
   const [presenceList, setPresenceList] = useState<RemedialPresenceItem[]>([]);
   const [remedialResultsMap, setRemedialResultsMap] = useState<Record<string, RemedialStudentResult>>({});
+  const [remedialTotalCount, setRemedialTotalCount] = useState(0);
+  const [hasLoadedResultsMap, setHasLoadedResultsMap] = useState(false);
   const [monitorPaketId, setMonitorPaketId] = useState('');
   const [monitorKelasId, setMonitorKelasId] = useState('ALL');
   const [isRefreshingMonitor, setIsRefreshingMonitor] = useState(false);
+  const [isRefreshingPresence, setIsRefreshingPresence] = useState(false);
 
   useEffect(() => {
     const savedUser = localStorage.getItem('cbt_user');
@@ -179,10 +183,11 @@ export default function AdminRemedialPage() {
         setStagePaketId(defaultPaket);
       }
 
-      // Muat hasil remedial secara non-blocking agar daftar paket langsung tampil
-      fetchRemedialResultsMap()
-        .then((resMap) => setRemedialResultsMap(resMap))
-        .catch((e) => console.warn('Gagal memuat rekap hasil remedial:', e));
+      // Hitung jumlah hasil remedial secara sangat ringan (~5 KB, hanya kolom kunci);
+      // isi JSON lengkap baru dimuat saat admin membuka Tab 3 (Pantau & Hasil)
+      fetchRemedialResultKeysCount()
+        .then((cnt) => setRemedialTotalCount(cnt))
+        .catch(() => {});
     } catch (err: any) {
       console.error('Gagal memuat data /adminremedial:', err);
       setInitError(err?.message || 'Gagal memuat daftar paket ujian dari database.');
@@ -238,6 +243,20 @@ export default function AdminRemedialPage() {
     }
   };
 
+  const refreshPresenceOnly = async () => {
+    setIsRefreshingPresence(true);
+    try {
+      const [pres, cnt] = await Promise.all([
+        fetchRemedialPresenceList(),
+        fetchRemedialResultKeysCount(),
+      ]);
+      setPresenceList(pres);
+      if (!hasLoadedResultsMap) setRemedialTotalCount(cnt);
+    } finally {
+      setIsRefreshingPresence(false);
+    }
+  };
+
   const refreshMonitorData = async (silent = false) => {
     if (!silent) setIsRefreshingMonitor(true);
     try {
@@ -247,6 +266,8 @@ export default function AdminRemedialPage() {
       ]);
       setPresenceList(pres);
       setRemedialResultsMap(resMap);
+      setRemedialTotalCount(Object.keys(resMap).length);
+      setHasLoadedResultsMap(true);
     } finally {
       if (!silent) setIsRefreshingMonitor(false);
     }
@@ -656,9 +677,15 @@ export default function AdminRemedialPage() {
     }
     const { error } = await deleteRemedialStudentResult(r.paket_id, r.user_id);
     if (error) {
-      alert('Gagal mereset remedial siswa.');
+      alert('Gagal mereset remedial siswa: ' + (error.message || 'Terjadi kesalahan'));
     } else {
-      await refreshMonitorData();
+      const mapKey = `${r.paket_id}::${r.user_id}`;
+      setRemedialResultsMap((prev) => {
+        const next = { ...prev };
+        delete next[mapKey];
+        return next;
+      });
+      setRemedialTotalCount((prev) => Math.max(0, prev - 1));
       alert(`✅ Hasil remedial "${r.nama}" berhasil direset.`);
     }
   };
@@ -820,7 +847,9 @@ export default function AdminRemedialPage() {
               )}
             >
               <Trophy size={16} />
-              <span>3. Pantau Live &amp; Hasil ({Object.keys(remedialResultsMap).length})</span>
+              <span>
+                3. Pantau Live &amp; Hasil ({hasLoadedResultsMap ? Object.keys(remedialResultsMap).length : remedialTotalCount})
+              </span>
             </button>
           </div>
 
@@ -983,10 +1012,11 @@ export default function AdminRemedialPage() {
                   </h3>
                   <button
                     type="button"
-                    onClick={() => refreshMonitorData()}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                    onClick={refreshPresenceOnly}
+                    disabled={isRefreshingPresence}
+                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
-                    <RefreshCw size={13} className={clsx(isRefreshingMonitor && 'animate-spin')} />
+                    <RefreshCw size={13} className={clsx(isRefreshingPresence && 'animate-spin')} />
                     Segarkan
                   </button>
                 </div>
@@ -1997,7 +2027,7 @@ export default function AdminRemedialPage() {
       <TopTenLeaderboardStage
         isOpen={isTopTenStageOpen}
         onClose={() => setIsTopTenStageOpen(false)}
-        paketOptions={activePaketOptions.length > 0 ? activePaketOptions : paketList}
+        paketOptions={stagePaketOptions}
         selectedPaketId={stagePaketId}
         onSelectPaketId={(id) => {
           setStagePaketId(id);

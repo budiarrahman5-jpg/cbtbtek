@@ -914,7 +914,7 @@ export default function RemedialStudentPage() {
       const prevRes = activeBundle.savedResult;
 
       // 1. Bangun peta skor & bobot UJIAN UTAMA sebagai dasar perhitungan kumulatif
-      const detailUtama = activeBundle.hasilUtama?.detail_jawaban || {};
+      const detailUtama = parseDetailJawaban(activeBundle.hasilUtama?.detail_jawaban);
       const mainBobotBySoalId: Record<string, number> = {};
       const baseCumulativeScores: Record<string, number> = {};
       let totalBobotUtama = 0;
@@ -2068,7 +2068,7 @@ export default function RemedialStudentPage() {
   // ==================== STAGE: REVIEW (REVIEW UJIAN SEBELUMNYA + REVIEW REMEDIAL) ====================
   if (stage === 'review' && activeBundle) {
     const savedRes = activeBundle.savedResult;
-    const detailUtama = activeBundle.hasilUtama?.detail_jawaban || {};
+    const detailUtama = parseDetailJawaban(activeBundle.hasilUtama?.detail_jawaban);
     const remedialQuestions = (
       (Array.isArray(savedRes?.all_remedial_items) && savedRes.all_remedial_items.length > 0
         ? savedRes.all_remedial_items

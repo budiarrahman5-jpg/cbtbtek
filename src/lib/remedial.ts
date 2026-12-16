@@ -280,6 +280,27 @@ function parseRemedialResultsRows(rows: any[] | null | undefined): Record<string
 }
 
 /**
+ * Menghitung jumlah baris `remedial_res_*` secara sangat ringan (hanya kolom `kunci`, ~5 KB)
+ * agar badge tab di `/adminremedial` tampil akurat tanpa membaca isi JSON hasil remedial.
+ */
+export async function fetchRemedialResultKeysCount(paketId?: string): Promise<number> {
+  try {
+    const pattern = paketId
+      ? `${REMEDIAL_RES_PREFIX}${paketId}_%`
+      : `${REMEDIAL_RES_PREFIX}%`;
+    const { data, error } = await supabase
+      .from('pengaturan')
+      .select('kunci')
+      .like('kunci', pattern)
+      .limit(5000);
+    if (error) throw error;
+    return Array.isArray(data) ? data.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Mengambil hasil remedial untuk satu paket atau semua paket sekaligus.
  * Mengambil daftar `kunci` terlebih dahulu lalu membaca `nilai` per batch kecil
  * agar tahan terhadap baris besar (gambar base64) tanpa terkena statement timeout (57014).
@@ -588,12 +609,45 @@ export function hydrateRemedialItem(
   aiBank: RemedialAiSoalItem[] = []
 ): RemedialAiSoalItem {
   if (!item) return item;
-  if (item.pertanyaan && item.pertanyaan.trim().length > 0) return item;
+  const hasStrippedImg = [
+    item.pertanyaan,
+    item.opsi_a,
+    item.opsi_b,
+    item.opsi_c,
+    item.opsi_d,
+    item.opsi_e,
+  ].some((v) => typeof v === 'string' && v.includes('src=""'));
+  const needsHydration =
+    !item.pertanyaan ||
+    item.pertanyaan.trim().length === 0 ||
+    hasStrippedImg;
+  if (!needsHydration) return item;
 
-  const mainMatch = item.source_soal_id
-    ? mainSoal.find((s) => s.id === item.source_soal_id)
-    : undefined;
-  if (mainMatch) {
+  const isOrig = String(item.id || '').startsWith('orig_');
+
+  const tryHydrateFromAi = (): RemedialAiSoalItem | null => {
+    const aiMatch =
+      aiBank.find((a) => a.id === item.id) ||
+      (item.source_soal_id ? aiBank.find((a) => a.source_soal_id === item.source_soal_id) : undefined) ||
+      (item.source_no ? aiBank.find((a) => a.source_no === item.source_no) : undefined);
+    if (!aiMatch) return null;
+    return {
+      ...aiMatch,
+      ...item,
+      pertanyaan: aiMatch.pertanyaan || '',
+      opsi_a: aiMatch.opsi_a || '',
+      opsi_b: aiMatch.opsi_b || '',
+      opsi_c: aiMatch.opsi_c || '',
+      opsi_d: aiMatch.opsi_d || '',
+      opsi_e: aiMatch.opsi_e || '',
+    };
+  };
+
+  const tryHydrateFromMain = (): RemedialAiSoalItem | null => {
+    const mainMatch = item.source_soal_id
+      ? mainSoal.find((s) => s.id === item.source_soal_id)
+      : undefined;
+    if (!mainMatch) return null;
     return {
       ...convertMainSoalToRemedialItem(mainMatch, item.source_no),
       ...item,
@@ -606,24 +660,10 @@ export function hydrateRemedialItem(
       kunci: item.kunci || mainMatch.kunci || '',
       bobot: item.bobot || getSoalBobot(mainMatch),
     };
-  }
+  };
 
-  const aiMatch =
-    aiBank.find((a) => a.id === item.id) ||
-    (item.source_soal_id ? aiBank.find((a) => a.source_soal_id === item.source_soal_id) : undefined) ||
-    (item.source_no ? aiBank.find((a) => a.source_no === item.source_no) : undefined);
-  if (aiMatch) {
-    return {
-      ...aiMatch,
-      ...item,
-      pertanyaan: aiMatch.pertanyaan || '',
-      opsi_a: aiMatch.opsi_a || '',
-      opsi_b: aiMatch.opsi_b || '',
-      opsi_c: aiMatch.opsi_c || '',
-      opsi_d: aiMatch.opsi_d || '',
-      opsi_e: aiMatch.opsi_e || '',
-    };
+  if (isOrig) {
+    return tryHydrateFromMain() || tryHydrateFromAi() || item;
   }
-
-  return item;
+  return tryHydrateFromAi() || tryHydrateFromMain() || item;
 }

@@ -462,24 +462,29 @@ export default function HasilUjianPage() {
       }
     }
 
-    const [{ data: pengData }, remMap] = await Promise.all([
-      supabase
-        .from('pengaturan')
-        .select('kunci, nilai')
-        .in('kunci', ['nama_aplikasi', 'nilai_kkm', 'fitur_remedial_aktif']),
-      fetchRemedialResultsMap(),
-    ]);
+    const { data: pengData } = await supabase
+      .from('pengaturan')
+      .select('kunci, nilai')
+      .in('kunci', ['nama_aplikasi', 'nilai_kkm', 'fitur_remedial_aktif']);
+
     if (pengData) {
       const map: Record<string, string> = {};
       pengData.forEach((item: any) => { map[item.kunci] = item.nilai; });
-      setIsRemedialEnabled(map.fitur_remedial_aktif === 'true');
+      const remOn = map.fitur_remedial_aktif === 'true';
+      setIsRemedialEnabled(remOn);
       setKopSettings(prev => ({
         ...prev,
         namaSekolah: map.nama_aplikasi || prev.namaSekolah,
         kkm: Number(map.nilai_kkm) || prev.kkm
       }));
+      if (remOn) {
+        fetchRemedialResultsMap()
+          .then((remMap) => setRemedialResultsMap(remMap))
+          .catch((e) => console.warn('Gagal memuat hasil remedial di /admin/hasil:', e));
+      } else {
+        setRemedialResultsMap({});
+      }
     }
-    setRemedialResultsMap(remMap);
   };
 
   const getRemedialInfoForRow = (h: any) => {

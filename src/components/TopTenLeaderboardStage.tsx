@@ -414,6 +414,7 @@ export default function TopTenLeaderboardStage({
   const [entries, setEntries] = useState<TopTenEntry[]>([]);
   const [totalParticipants, setTotalParticipants] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadedPaketId, setLoadedPaketId] = useState('');
   const [loadError, setLoadError] = useState('');
 
   const [phase, setPhase] = useState<StagePhase>('countdown');
@@ -426,6 +427,7 @@ export default function TopTenLeaderboardStage({
 
   const lastPlayedCountdownRef = useRef<number | null>(null);
   const revealTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const loadReqSeqRef = useRef(0);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
@@ -456,9 +458,13 @@ export default function TopTenLeaderboardStage({
 
   // Ambil & ranking nilai ujian utama terbaik per siswa untuk paket yang dipilih
   const loadTopTen = useCallback(async () => {
+    const reqSeq = ++loadReqSeqRef.current;
+    clearRevealTimers();
     if (!selectedPaketId) {
       setEntries([]);
       setTotalParticipants(0);
+      setLoadedPaketId('');
+      setIsLoading(false);
       return;
     }
     setIsLoading(true);
@@ -467,9 +473,11 @@ export default function TopTenLeaderboardStage({
       const { data, error } = await supabase
         .from('hasil')
         .select('id, user_id, paket_id, skor_akhir, waktu_sisa, created_at, users!inner(nama, username, kelas_id)')
-        .eq('paket_id', selectedPaketId);
+        .eq('paket_id', selectedPaketId)
+        .limit(5000);
 
       if (error) throw error;
+      if (reqSeq !== loadReqSeqRef.current) return;
 
       const filtered = filterDemoData(data || [], 'hasil') || [];
       const allowedSet = allowedKelasIds.length > 0 ? new Set(allowedKelasIds) : null;
@@ -518,19 +526,32 @@ export default function TopTenLeaderboardStage({
           rank: idx + 1,
         }))
       );
+      setLoadedPaketId(selectedPaketId);
     } catch (err: any) {
+      if (reqSeq !== loadReqSeqRef.current) return;
       setLoadError(err?.message || 'Gagal memuat data peringkat.');
       setEntries([]);
       setTotalParticipants(0);
+      setLoadedPaketId(selectedPaketId);
     } finally {
-      setIsLoading(false);
+      if (reqSeq === loadReqSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [selectedPaketId, allowedKelasIds, kelasMap]);
+  }, [selectedPaketId, allowedKelasIds, kelasMap, clearRevealTimers]);
 
   useEffect(() => {
     if (!isOpen) return;
     loadTopTen();
   }, [isOpen, loadTopTen]);
+
+  const handleClose = useCallback(() => {
+    clearRevealTimers();
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    onClose();
+  }, [clearRevealTimers, onClose]);
 
   // Sinkronkan status Fullscreen browser dan tombol ESC
   useEffect(() => {
@@ -538,7 +559,7 @@ export default function TopTenLeaderboardStage({
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.fullscreenElement) {
-        onClose();
+        handleClose();
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -547,7 +568,7 @@ export default function TopTenLeaderboardStage({
       document.removeEventListener('fullscreenchange', onFsChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   const toggleFullscreen = async () => {
     try {
@@ -580,9 +601,11 @@ export default function TopTenLeaderboardStage({
     }
   }, [isOpen, countdownLeft]);
 
+  const isPendingData = isLoading || (Boolean(selectedPaketId) && loadedPaketId !== selectedPaketId);
+
   // Sekuens animasi reveal Peringkat 10 -> 1 saat countdown selesai / replay / ganti mapel
   useEffect(() => {
-    if (!isOpen || countdownLeft > 0 || isLoading) return;
+    if (!isOpen || countdownLeft > 0 || isPendingData) return;
 
     const total = entries.length;
     if (total === 0) {
@@ -645,7 +668,7 @@ export default function TopTenLeaderboardStage({
     return () => {
       clearRevealTimers();
     };
-  }, [isOpen, countdownLeft, isLoading, entries, revealTriggerKey, localReplayKey, clearRevealTimers]);
+  }, [isOpen, countdownLeft, isPendingData, entries, revealTriggerKey, localReplayKey, clearRevealTimers]);
 
   if (!isOpen) return null;
 
@@ -653,11 +676,13 @@ export default function TopTenLeaderboardStage({
   const topThree = entries.filter((e) => e.rank <= 3);
   const restRanks = entries.filter((e) => e.rank >= 4);
 
+  const handleSkipCountdown = () => {
+    unlockStageAudio();
+    if (onSkipCountdown) onSkipCountdown();
+  };
+
   const handleSkipAnimation = () => {
     clearRevealTimers();
-    if (countdownLeft > 0 && onSkipCountdown) {
-      onSkipCountdown();
-    }
     setPhase('complete');
     setFocusedRank(null);
     setRevealedRanks(entries.map((e) => e.rank));
@@ -747,7 +772,18 @@ export default function TopTenLeaderboardStage({
             <span className="hidden sm:inline">{soundEnabled ? 'Suara Aktif' : 'Mute'}</span>
           </button>
 
-          {countdownLeft <= 0 && entries.length > 0 && (
+          {countdownLeft > 0 && onSkipCountdown && (
+            <button
+              type="button"
+              onClick={handleSkipCountdown}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <FastForward size={14} />
+              <span>Lewati Countdown</span>
+            </button>
+          )}
+
+          {countdownLeft <= 0 && !isPendingData && entries.length > 0 && (
             <>
               <button
                 type="button"
@@ -783,7 +819,7 @@ export default function TopTenLeaderboardStage({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 flex items-center gap-1.5 transition cursor-pointer"
           >
             <X size={14} />
@@ -818,7 +854,7 @@ export default function TopTenLeaderboardStage({
               Bersiap! Setelah hitungan mundur selesai, Top 10 nilai ujian utama tertinggi akan diumumkan dari peringkat 10 hingga Juara 1.
             </p>
           </div>
-        ) : isLoading ? (
+        ) : isPendingData ? (
           <div className="flex flex-col items-center justify-center py-16 gap-4 text-indigo-200">
             <div className="w-12 h-12 rounded-full border-4 border-amber-300/30 border-t-amber-300 animate-spin" />
             <p className="text-sm font-bold">Menyusun peringkat 1–10...</p>

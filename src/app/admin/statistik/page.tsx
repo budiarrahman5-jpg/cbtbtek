@@ -123,13 +123,12 @@ export default function StatistikPage() {
       const { isWaliKelas } = getWaliKelasInfo();
       setIsWaliScope(isWaliKelas);
 
-      const [{ data: pData }, { data: kData }, { data: pengData }, metaRes, remAktif, remMap] = await Promise.all([
+      const [{ data: pData }, { data: kData }, { data: pengData }, metaRes, remAktif] = await Promise.all([
         supabase.from('paket').select('*').order('created_at', { ascending: false }),
         supabase.from('kelas').select('*').order('nama_kelas', { ascending: true }),
         supabase.from('pengaturan').select('nilai').eq('kunci', 'nilai_kkm').maybeSingle(),
         fetchPaketMetaAndJenis(),
         fetchFiturRemedialAktif(),
-        fetchRemedialResultsMap(),
       ]);
 
       const cleanPaket = filterDemoData(pData, 'paket') || [];
@@ -140,8 +139,12 @@ export default function StatistikPage() {
       setJenisUjianList(metaRes.jenisList);
       setPaketMetaMap(metaRes.metaMap);
       setIsRemedialEnabled(remAktif);
-      setRemedialResultsMap(remMap);
-      if (!remAktif) {
+      if (remAktif) {
+        fetchRemedialResultsMap()
+          .then((remMap) => setRemedialResultsMap(remMap))
+          .catch((e) => console.warn('Gagal memuat hasil remedial di /admin/statistik:', e));
+      } else {
+        setRemedialResultsMap({});
         setMainMode((prev) => (prev === 'rekap_remedial' ? 'per_paket' : prev));
       }
 
@@ -210,7 +213,8 @@ export default function StatistikPage() {
       const { data: hData, error: hErr } = await supabase
         .from('hasil')
         .select('id, user_id, paket_id, skor_akhir, waktu_sisa, cheat_count, status_koreksi, created_at')
-        .in('user_id', studentIds);
+        .in('user_id', studentIds)
+        .limit(5000);
 
       if (hErr) throw hErr;
       if (reqId !== reqCounterRef.current) return;
