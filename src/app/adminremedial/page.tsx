@@ -68,6 +68,8 @@ export default function AdminRemedialPage() {
   const [config, setConfig] = useState<RemedialConfig>({ ...DEFAULT_REMEDIAL_CONFIG });
   const [kelasList, setKelasList] = useState<any[]>([]);
   const [paketList, setPaketList] = useState<any[]>([]);
+  const [isLoadingInit, setIsLoadingInit] = useState(true);
+  const [initError, setInitError] = useState('');
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
@@ -131,24 +133,31 @@ export default function AdminRemedialPage() {
   }, [router]);
 
   const initData = async () => {
+    setIsLoadingInit(true);
+    setInitError('');
     try {
       const [
         fiturAktif,
         cfg,
-        { data: kData },
-        { data: pData },
+        { data: kData, error: kErr },
+        { data: pData, error: pErr },
         { data: appPeng },
         presList,
-        resMap,
       ] = await Promise.all([
         fetchFiturRemedialAktif(),
         fetchRemedialConfig(),
         supabase.from('kelas').select('id, nama_kelas').order('nama_kelas', { ascending: true }),
-        supabase.from('paket').select('*').neq('status', 'Diarsipkan').order('created_at', { ascending: false }),
+        supabase
+          .from('paket')
+          .select('id, nama_paket, status, created_at')
+          .neq('status', 'Diarsipkan')
+          .order('created_at', { ascending: false }),
         supabase.from('pengaturan').select('kunci, nilai').in('kunci', ['nama_aplikasi', 'logo_aplikasi']),
         fetchRemedialPresenceList(),
-        fetchRemedialResultsMap(),
       ]);
+
+      if (kErr) throw kErr;
+      if (pErr) throw pErr;
 
       setIsFiturAktif(fiturAktif);
       setConfig(cfg);
@@ -157,7 +166,6 @@ export default function AdminRemedialPage() {
       setKelasList(cleanKelas);
       setPaketList(cleanPaket);
       setPresenceList(presList);
-      setRemedialResultsMap(resMap);
 
       (appPeng || []).forEach((item: any) => {
         if (item.kunci === 'nama_aplikasi' && item.nilai) setAppName(item.nilai);
@@ -167,11 +175,19 @@ export default function AdminRemedialPage() {
       const defaultPaket = cfg.active_paket_ids[0] || cleanPaket[0]?.id || '';
       if (defaultPaket) {
         setAiPaketId(defaultPaket);
-        setMonitorPaketId(defaultPaket);
+        setMonitorPaketId((prev) => prev || defaultPaket);
         setStagePaketId(defaultPaket);
       }
-    } catch (err) {
+
+      // Muat hasil remedial secara non-blocking agar daftar paket langsung tampil
+      fetchRemedialResultsMap()
+        .then((resMap) => setRemedialResultsMap(resMap))
+        .catch((e) => console.warn('Gagal memuat rekap hasil remedial:', e));
+    } catch (err: any) {
       console.error('Gagal memuat data /adminremedial:', err);
+      setInitError(err?.message || 'Gagal memuat daftar paket ujian dari database.');
+    } finally {
+      setIsLoadingInit(false);
     }
   };
 
@@ -288,18 +304,35 @@ export default function AdminRemedialPage() {
     [paketList, config.active_paket_ids]
   );
 
-  // Pastikan pilihan mapel panggung Top 10 selalu sinkron dengan paket aktif yang dipilih
+  const stagePaketOptions = useMemo(
+    () => (activePaketOptions.length > 0 ? activePaketOptions : paketList),
+    [activePaketOptions, paketList]
+  );
+
+  // Pastikan pilihan mapel panggung Top 10 selalu terisi dan sinkron
   useEffect(() => {
-    if (activePaketOptions.length === 0) return;
-    if (!stagePaketId || !activePaketOptions.some((p) => p.id === stagePaketId)) {
-      setStagePaketId(activePaketOptions[0].id);
+    if (stagePaketOptions.length === 0) return;
+    if (!stagePaketId || !stagePaketOptions.some((p) => p.id === stagePaketId)) {
+      setStagePaketId(stagePaketOptions[0].id);
     }
-  }, [activePaketOptions, stagePaketId]);
+  }, [stagePaketOptions, stagePaketId]);
 
   const handleStartEvent = async () => {
-    if (config.active_paket_ids.length === 0) {
-      alert('Pilih minimal 1 Paket Ujian yang ingin dibuka pada sesi remedial terlebih dahulu!');
-      return;
+    let activeIdsToUse = config.active_paket_ids;
+    if (activeIdsToUse.length === 0) {
+      const chosenPaket = paketList.find((p) => p.id === stagePaketId) || paketList[0];
+      if (!chosenPaket) {
+        alert('Belum ada Paket Ujian yang tersedia. Buat paket ujian terlebih dahulu!');
+        return;
+      }
+      if (
+        !confirm(
+          `Anda belum mencentang paket di sebelah kanan.\n\nAktifkan "${chosenPaket.nama_paket}" di sesi /remedial dan mulai buka nilai sekarang?`
+        )
+      ) {
+        return;
+      }
+      activeIdsToUse = [chosenPaket.id];
     }
     unlockStageAudio();
     if (
@@ -311,14 +344,15 @@ export default function AdminRemedialPage() {
     }
     unlockStageAudio();
     const targetPaketId =
-      stagePaketId && config.active_paket_ids.includes(stagePaketId)
+      stagePaketId && activeIdsToUse.includes(stagePaketId)
         ? stagePaketId
-        : config.active_paket_ids[0];
+        : activeIdsToUse[0];
     setStagePaketId(targetPaketId);
     setSkipStageCountdown(false);
 
     const nextCfg: RemedialConfig = {
       ...config,
+      active_paket_ids: activeIdsToUse,
       event_status: 'started',
       countdown_seconds: 10,
       countdown_start_at: Date.now(),
@@ -883,19 +917,29 @@ export default function AdminRemedialPage() {
                     <select
                       value={stagePaketId}
                       onChange={(e) => setStagePaketId(e.target.value)}
-                      disabled={activePaketOptions.length === 0}
+                      disabled={isLoadingInit || stagePaketOptions.length === 0}
                       className="w-full rounded-xl bg-slate-950/70 border border-indigo-400/40 px-3 py-2.5 text-xs sm:text-sm font-bold text-white outline-none focus:border-emerald-400 cursor-pointer disabled:opacity-50"
                     >
-                      {activePaketOptions.length === 0 ? (
-                        <option value="">-- Pilih paket aktif di sebelah kanan dulu --</option>
+                      {isLoadingInit ? (
+                        <option value="">Memuat daftar mata pelajaran...</option>
+                      ) : stagePaketOptions.length === 0 ? (
+                        <option value="">-- Belum ada paket ujian aktif --</option>
                       ) : (
-                        activePaketOptions.map((p) => (
+                        stagePaketOptions.map((p) => (
                           <option key={p.id} value={p.id} className="bg-slate-900 text-white">
                             {p.nama_paket}
                           </option>
                         ))
                       )}
                     </select>
+                    {!isLoadingInit && activePaketOptions.length === 0 && paketList.length > 0 && (
+                      <p className="text-[11px] text-amber-200/90 mt-1">
+                        Belum ada paket dicentang di kanan — menampilkan semua paket ujian ({paketList.length}).
+                      </p>
+                    )}
+                    {initError && (
+                      <p className="text-[11px] text-rose-300 mt-1">{initError}</p>
+                    )}
                   </div>
 
                   <button
@@ -922,7 +966,7 @@ export default function AdminRemedialPage() {
                           setStageRevealKey((k) => k + 1);
                           setIsTopTenStageOpen(true);
                         }}
-                        disabled={activePaketOptions.length === 0}
+                        disabled={stagePaketOptions.length === 0}
                         className="w-full py-2.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                       >
                         <Trophy size={15} />
@@ -1195,6 +1239,26 @@ export default function AdminRemedialPage() {
                 <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600">
                   Paket Ujian yang Dibuka di /remedial ({config.active_paket_ids.length} dipilih)
                 </label>
+                {isLoadingInit ? (
+                  <div className="p-6 text-center text-xs font-bold text-slate-500 border-2 border-dashed border-slate-200 rounded-xl">
+                    Memuat daftar paket ujian...
+                  </div>
+                ) : initError ? (
+                  <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2">
+                    <span>{initError}</span>
+                    <button
+                      type="button"
+                      onClick={initData}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer shrink-0"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                ) : paketList.length === 0 ? (
+                  <div className="p-6 text-center text-xs font-bold text-slate-400 border-2 border-dashed border-slate-200 rounded-xl">
+                    Belum ada paket ujian (selain Diarsipkan).
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
                   {paketList.map((p) => {
                     const checked = config.active_paket_ids.includes(p.id);
@@ -1236,6 +1300,7 @@ export default function AdminRemedialPage() {
                     );
                   })}
                 </div>
+                )}
               </div>
             </div>
           </div>
